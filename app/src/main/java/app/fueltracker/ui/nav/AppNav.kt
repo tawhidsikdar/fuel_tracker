@@ -49,11 +49,10 @@ private val tabs = listOf(
 )
 
 @Composable
-fun AppNav() {
+fun AppNav(nav: NavHostController = rememberNavController()) {
     val app = LocalContext.current.applicationContext as FuelTrackerApp
     val prefs by app.container.prefs.data.collectAsState(initial = null)
     val loaded = prefs ?: return // wait for the first read so the start route is right
-    val nav = rememberNavController()
     val start = if (loaded.onboardingDone) Routes.HOME else Routes.ONBOARDING
     val backStack by nav.currentBackStackEntryAsState()
     val route = backStack?.destination?.route
