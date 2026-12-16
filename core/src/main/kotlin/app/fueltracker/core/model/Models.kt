@@ -1,13 +1,20 @@
 package app.fueltracker.core.model
 
+import app.fueltracker.core.io.InstantSerializer
+import app.fueltracker.core.io.LocalDateSerializer
+import app.fueltracker.core.io.LocalDateTimeSerializer
+import kotlinx.serialization.Serializable
 import java.time.Instant
 import java.time.LocalDate
 import java.time.LocalDateTime
 
+@Serializable
 enum class VehicleType { MOTORBIKE, CAR, OTHER }
 
+@Serializable
 enum class ReminderKind { OIL_CHANGE, SERVICE, CUSTOM }
 
+@Serializable
 data class Vehicle(
     val id: Long,
     val name: String,
@@ -17,10 +24,11 @@ data class Vehicle(
     val archived: Boolean = false,
 )
 
+@Serializable
 data class FillUp(
     val id: Long,
     val vehicleId: Long,
-    val time: LocalDateTime,
+    @Serializable(with = LocalDateTimeSerializer::class) val time: LocalDateTime,
     val odometerKm: Double,
     val litres: Double,
     val pricePerLitre: Double,
@@ -31,6 +39,7 @@ data class FillUp(
     val note: String?,
 )
 
+@Serializable
 data class CostCategory(
     val id: Long,
     val name: String,
@@ -38,10 +47,11 @@ data class CostCategory(
     val reminderKind: ReminderKind? = null,
 )
 
+@Serializable
 data class Cost(
     val id: Long,
     val vehicleId: Long,
-    val date: LocalDate,
+    @Serializable(with = LocalDateSerializer::class) val date: LocalDate,
     val categoryId: Long,
     val title: String?,
     val amount: Double,
@@ -51,6 +61,7 @@ data class Cost(
     val repeatOriginId: Long?,
 )
 
+@Serializable
 data class Reminder(
     val id: Long,
     val vehicleId: Long,
@@ -59,23 +70,25 @@ data class Reminder(
     val intervalKm: Double?,
     val intervalMonths: Int?,
     val lastDoneOdometerKm: Double?,
-    val lastDoneDate: LocalDate?,
+    @Serializable(with = LocalDateSerializer::class) val lastDoneDate: LocalDate?,
     val soonKm: Double = 300.0,
     val soonDays: Int = 14,
     val notifiedSoon: Boolean = false,
     val notifiedDue: Boolean = false,
-    val snoozedUntil: LocalDate? = null,
+    @Serializable(with = LocalDateSerializer::class) val snoozedUntil: LocalDate? = null,
 )
 
+@Serializable
 data class Ride(
     val id: Long,
     val vehicleId: Long,
-    val start: Instant,
-    val end: Instant,
+    @Serializable(with = InstantSerializer::class) val start: Instant,
+    @Serializable(with = InstantSerializer::class) val end: Instant,
     val km: Double,
     val auto: Boolean,
     val counted: Boolean,
 )
 
 /** A span when tracking was enabled and permitted. */
-data class TrackingPeriod(val start: Instant, val end: Instant?)
+@Serializable
+data class TrackingPeriod(@Serializable(with = InstantSerializer::class) val start: Instant, @Serializable(with = InstantSerializer::class) val end: Instant?)
