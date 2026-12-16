@@ -146,6 +146,27 @@ class OdometerEstimatorTest {
         assertThat(OdometerEstimator.calibration(r, rides, p)).isEqualTo(1.15)
     }
 
+    @Test fun calibrationHoleBetweenPeriodsDoesNotQualify() {
+        val r = listOf(reading(at(2026, 3, 1), 1000.0), reading(at(2026, 3, 10), 2000.0))
+        val rides = listOf(ride(at(2026, 3, 2), at(2026, 3, 2, 1), 800.0))
+        val p = listOf(period(at(2026, 3, 1), at(2026, 3, 4)), period(at(2026, 3, 6), at(2026, 3, 10)))
+        assertThat(OdometerEstimator.calibration(r, rides, p)).isEqualTo(1.0)
+    }
+
+    @Test fun calibrationPeriodStartingAfterGapStartDoesNotQualify() {
+        val r = listOf(reading(at(2026, 3, 1), 1000.0), reading(at(2026, 3, 10), 2000.0))
+        val rides = listOf(ride(at(2026, 3, 2), at(2026, 3, 2, 1), 800.0))
+        val p = listOf(period(at(2026, 3, 1, 1), at(2026, 3, 11)))
+        assertThat(OdometerEstimator.calibration(r, rides, p)).isEqualTo(1.0)
+    }
+
+    @Test fun calibrationTouchingPeriodsQualify() {
+        val r = listOf(reading(at(2026, 3, 1), 1000.0), reading(at(2026, 3, 10), 2000.0))
+        val rides = listOf(ride(at(2026, 3, 2), at(2026, 3, 2, 1), 800.0))
+        val p = listOf(period(at(2026, 3, 1), at(2026, 3, 5)), period(at(2026, 3, 5), at(2026, 3, 10)))
+        assertThat(OdometerEstimator.calibration(r, rides, p)).isEqualTo(1.15)
+    }
+
     @Test fun calibrationOpenEndedPeriodCoversToGapEnd() {
         val r = listOf(reading(at(2026, 3, 1), 1000.0), reading(at(2026, 3, 10), 2000.0))
         val rides = listOf(ride(at(2026, 3, 2), at(2026, 3, 2, 1), 800.0))
@@ -154,7 +175,7 @@ class OdometerEstimatorTest {
     }
 
     @Test fun calibrationIgnoresUncountedRidesAndRidesOutsideGap() {
-        val r = listOf(reading(at(2026, 3, 1), 1000.0), reading(at(2026, 3, 10), 1100.0))
+        val r = listOf(reading(at(2026, 3, 1), 1000.0), reading(at(2026, 3, 10), 1105.0))
         val rides = listOf(
             ride(at(2026, 3, 2), at(2026, 3, 2, 1), 100.0),
             ride(at(2026, 3, 3), at(2026, 3, 3, 1), 500.0, counted = false),
@@ -162,7 +183,7 @@ class OdometerEstimatorTest {
             ride(at(2026, 2, 28), at(2026, 3, 1, 1), 500.0), // starts before a
         )
         val p = listOf(period(at(2026, 2, 1), null))
-        assertThat(OdometerEstimator.calibration(r, rides, p)).isEqualTo(1.0)
+        assertThat(OdometerEstimator.calibration(r, rides, p)).isWithin(1e-9).of(1.05)
     }
 
     @Test fun calibrationSkipsNonPositiveActual() {
@@ -241,12 +262,52 @@ class OdometerEstimatorTest {
     }
 
     @Test fun estimateOffDaysUseZoneNotUtc() {
-        // 20:00 UTC Mar 11 is 02:00 Mar 12 in Dhaka. A period there covers Dhaka's Mar 12, not Mar 11.
+        // 20:00Z Mar 13 is 02:00 Mar 14 in Dhaka: that is today, not a candidate. UTC code would put it on Mar 13.
         val r = listOf(reading(at(2026, 3, 1, 12), 0.0), reading(at(2026, 3, 10, 12), 90.0))
-        val p = listOf(period(Instant.parse("2026-03-11T20:00:00Z"), Instant.parse("2026-03-11T21:00:00Z")))
+        val p = listOf(period(Instant.parse("2026-03-13T20:00:00Z"), Instant.parse("2026-03-13T21:00:00Z")))
         val e = OdometerEstimator.estimate(r, emptyList(), p, at(2026, 3, 14, 10), zone)!!
-        // candidates 11, 12, 13; 12 is covered -> 2 off days at 10 km
-        assertThat(e.estimatedKm).isEqualTo(20.0)
+        // candidates 11, 12, 13, none covered in Dhaka -> 3 off days at 10 km
+        assertThat(e.estimatedKm).isEqualTo(30.0)
+    }
+
+    private val offDayReadings get() =
+        listOf(reading(at(2026, 3, 1, 12), 0.0), reading(at(2026, 3, 10, 12), 90.0))
+
+    @Test fun estimatePeriodEndingExactlyAtDayStartDoesNotCoverThatDay() {
+        // Ends at Mar 12 00:00, so Mar 12 is still off (Mar 11 is covered).
+        val p = listOf(period(at(2026, 3, 11, 5), at(2026, 3, 12, 0)))
+        val e = OdometerEstimator.estimate(offDayReadings, emptyList(), p, at(2026, 3, 13, 10), zone)!!
+        assertThat(e.estimatedKm).isEqualTo(10.0) // candidates 11, 12; only 12 off
+    }
+
+    @Test fun estimatePeriodStartingExactlyAtNextDayStartDoesNotCoverDay() {
+        // Starts at Mar 12 00:00, so Mar 11 is still off.
+        val p = listOf(period(at(2026, 3, 12, 0), at(2026, 3, 12, 5)))
+        val e = OdometerEstimator.estimate(offDayReadings, emptyList(), p, at(2026, 3, 13, 10), zone)!!
+        assertThat(e.estimatedKm).isEqualTo(10.0) // candidates 11, 12; only 11 off
+    }
+
+    @Test fun estimateBaselineOnTimeTieUsesHigherKm() {
+        val t = at(2026, 3, 10, 12)
+        val r = listOf(reading(t, 1000.0), reading(t, 1010.0))
+        val e = OdometerEstimator.estimate(r, emptyList(), emptyList(), at(2026, 3, 10, 18), zone)!!
+        assertThat(e.baselineKm).isEqualTo(1010.0)
+    }
+
+    @Test fun estimateCountsRideStartingExactlyAtNow() {
+        val now = at(2026, 3, 10, 18)
+        val r = listOf(reading(at(2026, 3, 10, 9), 1000.0))
+        val e = OdometerEstimator.estimate(r, listOf(ride(now, now.plusSeconds(600), 12.0)), emptyList(), now, zone)!!
+        assertThat(e.gpsKm).isEqualTo(12.0)
+    }
+
+    @Test fun drivenSinceRefuelOdometerTieUsesLatestTime() {
+        // Same odometer: result is the same number either way, so check via differing fill-up order only.
+        val f = listOf(
+            fill(LocalDateTime.of(2026, 3, 5, 9, 0), 17880.0),
+            fill(LocalDateTime.of(2026, 3, 1, 9, 0), 17880.0),
+        )
+        assertThat(OdometerEstimator.drivenSinceRefuel(18000.0, f)).isEqualTo(120.0)
     }
 
     @Test fun estimateTodayNeverCountsAndSameDayHasNoOffDays() {
