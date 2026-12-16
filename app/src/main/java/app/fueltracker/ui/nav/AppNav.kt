@@ -33,6 +33,8 @@ import app.fueltracker.ui.forms.CostForm
 import app.fueltracker.ui.forms.CostViewModel
 import app.fueltracker.ui.forms.FillUpForm
 import app.fueltracker.ui.forms.FillUpViewModel
+import app.fueltracker.ui.home.HomeScreen
+import app.fueltracker.ui.home.HomeViewModel
 import app.fueltracker.ui.onboarding.OnboardingScreen
 import app.fueltracker.ui.onboarding.OnboardingViewModel
 
@@ -51,6 +53,7 @@ object Routes {
     const val NEW_ID = 0L
     fun fillUp(id: Long = NEW_ID) = "fillup/$id"
     fun cost(id: Long = NEW_ID) = "cost/$id"
+    fun reminder(id: Long) = "reminder/$id"
 }
 
 private const val NEW_ENTRY = Routes.NEW_ID
@@ -105,7 +108,16 @@ fun AppNav(nav: NavHostController = rememberNavController()) {
                 // The Fuelio import flow arrives in a later task; until then this opens Settings.
                 OnboardingScreen(vm, onImport = { nav.navigate(Routes.SETTINGS) })
             }
-            composable(Routes.HOME) { Placeholder("Home") }
+            composable(Routes.HOME) {
+                val vm: HomeViewModel = viewModel(factory = HomeViewModel.Factory)
+                HomeScreen(
+                    vm, app.container.repository, app.container.prefs,
+                    onOpenStats = { nav.switchTab(Routes.STATS) },
+                    onOpenReminder = { nav.navigate(Routes.reminder(it)) },
+                    onAddFillUp = { nav.navigate(Routes.fillUp(NEW_ENTRY)) },
+                    onAddCost = { nav.navigate(Routes.cost(NEW_ENTRY)) },
+                )
+            }
             composable(Routes.LOG) { Placeholder("Log") }
             composable(Routes.STATS) { Placeholder("Stats") }
             composable(Routes.REMINDERS) { Placeholder("Reminders") }

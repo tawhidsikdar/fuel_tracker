@@ -24,6 +24,8 @@ object Format {
         return fmt("#,##0", v)
     }
 
+    fun distanceLabel(unit: DistanceUnit): String = if (unit == DistanceUnit.MI) "mi" else "km"
+
     fun volume(litres: Double, unit: VolumeUnit): String {
         if (!litres.isFinite()) return DASH
         val v = if (unit == VolumeUnit.GAL) litres / L_PER_GALLON else litres
