@@ -64,7 +64,7 @@ class SpendingTest {
     @Test fun costOdometersCountAndNullIgnored() {
         val f = listOf(fill(1000.0, 100.0))
         val c = listOf(cost(100.0, odo = 500.0), cost(100.0, odo = null), cost(100.0, odo = 1500.0))
-        // range 500..1500 = 1000 km, total 300
-        assertThat(Spending.costPerKm(f, c, null)).isWithin(1e-9).of(0.3)
+        // range 500..1500 = 1000 km, total 400
+        assertThat(Spending.costPerKm(f, c, null)).isWithin(1e-9).of(0.4)
     }
 }
