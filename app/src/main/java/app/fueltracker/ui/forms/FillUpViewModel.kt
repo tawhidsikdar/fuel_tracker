@@ -1,0 +1,182 @@
+package app.fueltracker.ui.forms
+
+import androidx.lifecycle.ViewModel
+import androidx.lifecycle.ViewModelProvider.AndroidViewModelFactory.Companion.APPLICATION_KEY
+import androidx.lifecycle.viewmodel.initializer
+import androidx.lifecycle.viewmodel.viewModelFactory
+import app.fueltracker.FuelTrackerApp
+import app.fueltracker.core.calc.FillUpMath
+import app.fueltracker.core.model.FillUp
+import app.fueltracker.data.DistanceUnit
+import app.fueltracker.data.Prefs
+import app.fueltracker.data.Repository
+import app.fueltracker.ui.common.Format
+import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.StateFlow
+import kotlinx.coroutines.flow.first
+import kotlinx.coroutines.flow.update
+import java.time.LocalDate
+import java.time.LocalDateTime
+
+enum class FillUpField { ODOMETER, LITRES, PRICE, TOTAL }
+
+sealed interface FillUpSaveResult {
+    data object Saved : FillUpSaveResult
+    data class NeedsConfirm(val message: String) : FillUpSaveResult
+    data class Invalid(val field: FillUpField) : FillUpSaveResult
+}
+
+data class FillUpFormState(
+    val odometer: String = "",
+    val odometerHint: String = "",
+    val litres: String = "",
+    val price: String = "",
+    val total: String = "",
+    val date: LocalDate = LocalDate.now(),
+    val full: Boolean = true,
+    val missedPrevious: Boolean = false,
+    val station: String = "",
+    val note: String = "",
+    val knownStations: List<String> = emptyList(),
+    val isEdit: Boolean = false,
+    /** Litres/price/total in the order the user edited them, oldest first. */
+    val editOrder: List<FillUpField> = emptyList(),
+) {
+    val stationSuggestions: List<String>
+        get() = knownStations.filter { it.contains(station.trim(), ignoreCase = true) && !it.equals(station.trim(), ignoreCase = true) }
+}
+
+/** [editId] null means a new fill-up. Call [load] once before use. */
+class FillUpViewModel(
+    private val repo: Repository,
+    private val prefs: Prefs,
+    private val vehicleId: Long,
+    private val editId: Long?,
+) : ViewModel() {
+    private val _state = MutableStateFlow(FillUpFormState(isEdit = editId != null))
+    val state: StateFlow<FillUpFormState> = _state
+
+    private var editing: FillUp? = null
+
+    suspend fun load() {
+        val all = repo.fillUps(vehicleId).first()
+        val existing = editId?.let { id -> all.firstOrNull { it.id == id } }
+        editing = existing
+        val others = all.filter { it.id != existing?.id }
+        val last = others.maxOfOrNull { it.odometerKm }
+        _state.update {
+            it.copy(
+                odometerHint = last?.let { km -> "Last: ${Format.distance(km, DistanceUnit.KM)} km" } ?: "",
+                knownStations = others.mapNotNull { f -> f.station?.trim()?.takeIf { s -> s.isNotEmpty() } }.distinct().sorted(),
+            )
+        }
+        if (existing != null) {
+            _state.update {
+                it.copy(
+                    odometer = existing.odometerKm.toFieldText(),
+                    litres = existing.litres.toFieldText(),
+                    price = existing.pricePerLitre.toFieldText(),
+                    total = existing.totalCost.toFieldText(),
+                    date = existing.time.toLocalDate(),
+                    full = existing.isFull,
+                    missedPrevious = existing.missedPrevious,
+                    station = existing.station.orEmpty(),
+                    note = existing.note.orEmpty(),
+                )
+            }
+        }
+    }
+
+    fun onOdometer(v: String) = _state.update { it.copy(odometer = v) }
+    fun onLitres(v: String) = editAmount(FillUpField.LITRES, v)
+    fun onPrice(v: String) = editAmount(FillUpField.PRICE, v)
+    fun onTotal(v: String) = editAmount(FillUpField.TOTAL, v)
+    fun onDate(v: LocalDate) = _state.update { it.copy(date = v) }
+    fun onFull(v: Boolean) = _state.update { it.copy(full = v) }
+    fun onMissedPrevious(v: Boolean) = _state.update { it.copy(missedPrevious = v) }
+    fun onStation(v: String) = _state.update { it.copy(station = v) }
+    fun onNote(v: String) = _state.update { it.copy(note = v) }
+
+    private fun editAmount(field: FillUpField, text: String) = _state.update { s ->
+        val order = s.editOrder.filter { it != field } + field
+        var next = s.withField(field, text).copy(editOrder = order)
+        if (text.isBlank()) return@update next // clearing a field must not refill it
+        val values = mapOf(
+            FillUpField.LITRES to next.litres.toNumber(),
+            FillUpField.PRICE to next.price.toNumber(),
+            FillUpField.TOTAL to next.total.toNumber(),
+        )
+        val missing = values.filterValues { it == null }.keys
+        val target = when {
+            missing.size == 1 -> missing.first()
+            missing.isEmpty() -> values.keys.filter { it != field }.minBy { order.indexOf(it) } // -1 (never edited) sorts first
+            else -> return@update next
+        }
+        // Hide the target so complete() derives it from the other two.
+        val c = FillUpMath.complete(
+            litres = values[FillUpField.LITRES].takeIf { target != FillUpField.LITRES },
+            pricePerLitre = values[FillUpField.PRICE].takeIf { target != FillUpField.PRICE },
+            total = values[FillUpField.TOTAL].takeIf { target != FillUpField.TOTAL },
+        ) ?: return@update next
+        next = when (target) {
+            FillUpField.LITRES -> next.copy(litres = c.litres.toFieldText())
+            FillUpField.PRICE -> next.copy(price = c.pricePerLitre.toFieldText())
+            else -> next.copy(total = c.total.toFieldText())
+        }
+        next
+    }
+
+    private fun FillUpFormState.withField(field: FillUpField, text: String) = when (field) {
+        FillUpField.LITRES -> copy(litres = text)
+        FillUpField.PRICE -> copy(price = text)
+        else -> copy(total = text)
+    }
+
+    suspend fun save(confirmed: Boolean = false): FillUpSaveResult {
+        val s = _state.value
+        val odometer = s.odometer.toNumber() ?: return FillUpSaveResult.Invalid(FillUpField.ODOMETER)
+        val amounts = FillUpMath.complete(s.litres.toNumber(), s.price.toNumber(), s.total.toNumber())
+            ?: return FillUpSaveResult.Invalid(FillUpField.LITRES)
+        if (!confirmed) {
+            val highest = repo.fillUps(vehicleId).first().filter { it.id != editing?.id }.maxOfOrNull { it.odometerKm }
+            if (highest != null && odometer <= highest) {
+                return FillUpSaveResult.NeedsConfirm(
+                    "Odometer is lower than your last entry (${Format.distance(highest, DistanceUnit.KM)} km). Save anyway?",
+                )
+            }
+        }
+        val time = editing?.time?.with(s.date) ?: LocalDateTime.of(s.date, java.time.LocalTime.now().withNano(0))
+        repo.saveFillUp(
+            FillUp(
+                id = editing?.id ?: 0L,
+                vehicleId = vehicleId,
+                time = time,
+                odometerKm = odometer,
+                litres = amounts.litres,
+                pricePerLitre = amounts.pricePerLitre,
+                totalCost = amounts.total,
+                isFull = s.full,
+                missedPrevious = s.missedPrevious,
+                station = s.station.trim().ifEmpty { null },
+                note = s.note.trim().ifEmpty { null },
+            ),
+        )
+        // A new fill-up starts a fresh tank: both low-fuel and refuel alerts may fire again.
+        prefs.setFuelLowSent(false)
+        prefs.setRefuelAlertSentForFillUpId(null)
+        return FillUpSaveResult.Saved
+    }
+
+    suspend fun delete() {
+        editing?.let { repo.deleteFillUp(it.id) }
+    }
+
+    companion object {
+        fun factory(vehicleId: Long, editId: Long?) = viewModelFactory {
+            initializer {
+                val c = (this[APPLICATION_KEY] as FuelTrackerApp).container
+                FillUpViewModel(c.repository, c.prefs, vehicleId, editId)
+            }
+        }
+    }
+}

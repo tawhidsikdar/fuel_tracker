@@ -1,0 +1,181 @@
+package app.fueltracker.ui.forms
+
+import android.content.Context
+import androidx.test.core.app.ApplicationProvider
+import app.fueltracker.core.model.FillUp
+import app.fueltracker.core.model.Vehicle
+import app.fueltracker.core.model.VehicleType
+import app.fueltracker.data.AppDatabase
+import app.fueltracker.data.Prefs
+import app.fueltracker.data.Repository
+import com.google.common.truth.Truth.assertThat
+import kotlinx.coroutines.flow.first
+import kotlinx.coroutines.runBlocking
+import org.junit.After
+import org.junit.Before
+import org.junit.Test
+import org.junit.runner.RunWith
+import org.robolectric.RobolectricTestRunner
+import java.time.LocalDate
+import java.time.LocalDateTime
+import java.util.UUID
+
+@RunWith(RobolectricTestRunner::class)
+class FillUpViewModelTest {
+    private lateinit var db: AppDatabase
+    private lateinit var prefs: Prefs
+    private lateinit var repo: Repository
+    private var vehicleId = 0L
+
+    @Before
+    fun setUp() {
+        val ctx = ApplicationProvider.getApplicationContext<Context>()
+        db = AppDatabase.inMemory(ctx)
+        prefs = Prefs(ctx, "prefs-${UUID.randomUUID()}")
+        repo = Repository(db, prefs)
+        vehicleId = runBlocking { repo.saveVehicle(Vehicle(0, "Honda", VehicleType.MOTORBIKE, 12.0, 17000.0)) }
+    }
+
+    @After fun tearDown() = db.close()
+
+    private fun fill(odo: Double, station: String? = null, vehicle: Long = vehicleId, day: Int = 1) = FillUp(
+        0, vehicle, LocalDateTime.of(2026, 1, day, 10, 0), odo, 10.0, 1.5, 15.0, true, false, station, null,
+    )
+
+    private suspend fun newVm(editId: Long? = null) = FillUpViewModel(repo, prefs, vehicleId, editId).also { it.load() }
+
+    @Test
+    fun odometerStartsEmptyWithLastHint(): Unit = runBlocking {
+        repo.saveFillUp(fill(17500.0, day = 1))
+        repo.saveFillUp(fill(17880.0, day = 2))
+        repo.saveFillUp(fill(99999.0, vehicle = repo.saveVehicle(Vehicle(0, "Other", VehicleType.CAR, 40.0, 0.0))))
+        val s = newVm().state.value
+        assertThat(s.odometer).isEmpty()
+        assertThat(s.odometerHint).isEqualTo("Last: 17,880 km")
+        assertThat(s.full).isTrue()
+        assertThat(s.missedPrevious).isFalse()
+        assertThat(s.date).isEqualTo(LocalDate.now())
+    }
+
+    @Test
+    fun noHintWithoutFillUps(): Unit = runBlocking {
+        assertThat(newVm().state.value.odometerHint).isEmpty()
+    }
+
+    @Test
+    fun litresAndPriceGiveTotalThenEditRecomputesLeastRecent(): Unit = runBlocking {
+        val vm = newVm()
+        vm.onLitres("2")
+        vm.onPrice("120")
+        assertThat(vm.state.value.total).isEqualTo("240")
+        vm.onTotal("300") // litres was edited least recently
+        assertThat(vm.state.value.litres).isEqualTo("2.5")
+        assertThat(vm.state.value.price).isEqualTo("120")
+        vm.onLitres("3") // price was edited least recently now
+        assertThat(vm.state.value.price).isEqualTo("100")
+        assertThat(vm.state.value.total).isEqualTo("300")
+    }
+
+    @Test
+    fun litresAndTotalGivePrice(): Unit = runBlocking {
+        val vm = newVm()
+        vm.onTotal("240")
+        vm.onLitres("2")
+        assertThat(vm.state.value.price).isEqualTo("120")
+    }
+
+    @Test
+    fun clearingAFieldDoesNotRefillIt(): Unit = runBlocking {
+        val vm = newVm()
+        vm.onLitres("2"); vm.onPrice("120")
+        vm.onLitres("")
+        assertThat(vm.state.value.litres).isEmpty()
+    }
+
+    @Test
+    fun lowerOrEqualOdometerNeedsConfirm(): Unit = runBlocking {
+        repo.saveFillUp(fill(17880.0))
+        val vm = newVm()
+        vm.onOdometer("17000"); vm.onLitres("2"); vm.onPrice("120")
+        val r = vm.save()
+        assertThat(r).isEqualTo(FillUpSaveResult.NeedsConfirm("Odometer is lower than your last entry (17,880 km). Save anyway?"))
+        assertThat(repo.fillUps(vehicleId).first()).hasSize(1)
+        vm.onOdometer("17880")
+        assertThat(vm.save()).isInstanceOf(FillUpSaveResult.NeedsConfirm::class.java)
+        assertThat(vm.save(confirmed = true)).isEqualTo(FillUpSaveResult.Saved)
+        assertThat(repo.fillUps(vehicleId).first()).hasSize(2)
+    }
+
+    @Test
+    fun higherOdometerSavesWithEnteredValues(): Unit = runBlocking {
+        repo.saveFillUp(fill(17880.0))
+        val vm = newVm()
+        vm.onOdometer("18,000".replace(",", "")); vm.onLitres("2"); vm.onPrice("120")
+        vm.onStation("Shell")
+        assertThat(vm.save()).isEqualTo(FillUpSaveResult.Saved)
+        val saved = repo.fillUps(vehicleId).first().first { it.odometerKm == 18000.0 }
+        assertThat(saved.litres).isEqualTo(2.0)
+        assertThat(saved.pricePerLitre).isEqualTo(120.0)
+        assertThat(saved.totalCost).isEqualTo(240.0)
+        assertThat(saved.isFull).isTrue()
+        assertThat(saved.missedPrevious).isFalse()
+        assertThat(saved.station).isEqualTo("Shell")
+        assertThat(saved.vehicleId).isEqualTo(vehicleId)
+    }
+
+    @Test
+    fun invalidOdometerAndAmounts(): Unit = runBlocking {
+        val vm = newVm()
+        vm.onLitres("2"); vm.onPrice("120")
+        assertThat(vm.save()).isEqualTo(FillUpSaveResult.Invalid(FillUpField.ODOMETER))
+        vm.onOdometer("abc")
+        assertThat(vm.save()).isEqualTo(FillUpSaveResult.Invalid(FillUpField.ODOMETER))
+        vm.onOdometer("100")
+        vm.onPrice(""); vm.onTotal("") // only litres left
+        assertThat(vm.save()).isEqualTo(FillUpSaveResult.Invalid(FillUpField.LITRES))
+        assertThat(repo.fillUps(vehicleId).first()).isEmpty()
+    }
+
+    @Test
+    fun savingResetsAlertFlags(): Unit = runBlocking {
+        prefs.setFuelLowSent(true)
+        prefs.setRefuelAlertSentForFillUpId(5)
+        val vm = newVm()
+        vm.onOdometer("100"); vm.onLitres("2"); vm.onPrice("120")
+        assertThat(vm.save()).isEqualTo(FillUpSaveResult.Saved)
+        val p = prefs.data.first()
+        assertThat(p.fuelLowSent).isFalse()
+        assertThat(p.refuelAlertSentForFillUpId).isNull()
+    }
+
+    @Test
+    fun editLoadsRecordIgnoresItselfForCheckAndDeletes(): Unit = runBlocking {
+        repo.saveFillUp(fill(17000.0, day = 1))
+        val id = repo.saveFillUp(fill(17880.0, station = "Shell", day = 2))
+        val vm = newVm(id)
+        val s = vm.state.value
+        assertThat(s.odometer).isEqualTo("17880")
+        assertThat(s.litres).isEqualTo("10")
+        assertThat(s.price).isEqualTo("1.5")
+        assertThat(s.total).isEqualTo("15")
+        assertThat(s.station).isEqualTo("Shell")
+        assertThat(s.odometerHint).isEqualTo("Last: 17,000 km")
+        vm.onOdometer("17900")
+        assertThat(vm.save()).isEqualTo(FillUpSaveResult.Saved)
+        assertThat(repo.fillUps(vehicleId).first().map { it.odometerKm }).containsExactly(17000.0, 17900.0)
+        vm.delete()
+        assertThat(repo.fillUps(vehicleId).first().map { it.odometerKm }).containsExactly(17000.0)
+    }
+
+    @Test
+    fun stationSuggestionsAreDistinctAndFiltered(): Unit = runBlocking {
+        repo.saveFillUp(fill(1.0, "Shell"))
+        repo.saveFillUp(fill(2.0, "Shell"))
+        repo.saveFillUp(fill(3.0, "Total"))
+        repo.saveFillUp(fill(4.0, null))
+        val vm = newVm()
+        assertThat(vm.state.value.stationSuggestions).containsExactly("Shell", "Total")
+        vm.onStation("sh")
+        assertThat(vm.state.value.stationSuggestions).containsExactly("Shell")
+    }
+}

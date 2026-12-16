@@ -22,11 +22,17 @@ import androidx.compose.ui.platform.testTag
 import androidx.compose.runtime.collectAsState
 import androidx.lifecycle.viewmodel.compose.viewModel
 import androidx.navigation.NavHostController
+import androidx.navigation.NavType
 import androidx.navigation.compose.NavHost
+import androidx.navigation.navArgument
 import androidx.navigation.compose.composable
 import androidx.navigation.compose.currentBackStackEntryAsState
 import androidx.navigation.compose.rememberNavController
 import app.fueltracker.FuelTrackerApp
+import app.fueltracker.ui.forms.CostForm
+import app.fueltracker.ui.forms.CostViewModel
+import app.fueltracker.ui.forms.FillUpForm
+import app.fueltracker.ui.forms.FillUpViewModel
 import app.fueltracker.ui.onboarding.OnboardingScreen
 import app.fueltracker.ui.onboarding.OnboardingViewModel
 
@@ -40,7 +46,14 @@ object Routes {
     const val COST = "cost/{id}"
     const val REMINDER = "reminder/{id}"
     const val ONBOARDING = "onboarding"
+
+    /** The id that opens a form for a new entry; any other id edits that entry. */
+    const val NEW_ID = 0L
+    fun fillUp(id: Long = NEW_ID) = "fillup/$id"
+    fun cost(id: Long = NEW_ID) = "cost/$id"
 }
+
+private const val NEW_ENTRY = Routes.NEW_ID
 
 private data class Tab(val route: String, val label: String, val icon: ImageVector)
 
@@ -97,8 +110,28 @@ fun AppNav(nav: NavHostController = rememberNavController()) {
             composable(Routes.STATS) { Placeholder("Stats") }
             composable(Routes.REMINDERS) { Placeholder("Reminders") }
             composable(Routes.SETTINGS) { Placeholder("Settings") }
-            composable(Routes.FILLUP) { Placeholder("Fill-up") }
-            composable(Routes.COST) { Placeholder("Cost") }
+            composable(Routes.FILLUP, arguments = listOf(navArgument("id") { type = NavType.LongType })) { entry ->
+                val id = entry.arguments?.getLong("id") ?: NEW_ENTRY
+                val vehicleId = loaded.selectedVehicleId
+                if (vehicleId == null) Placeholder("Fill-up") else {
+                    val vm: FillUpViewModel = viewModel(
+                        key = "fillup-$vehicleId-$id",
+                        factory = FillUpViewModel.factory(vehicleId, id.takeIf { it != NEW_ENTRY }),
+                    )
+                    FillUpForm(vm, onDone = { nav.popBackStack() })
+                }
+            }
+            composable(Routes.COST, arguments = listOf(navArgument("id") { type = NavType.LongType })) { entry ->
+                val id = entry.arguments?.getLong("id") ?: NEW_ENTRY
+                val vehicleId = loaded.selectedVehicleId
+                if (vehicleId == null) Placeholder("Cost") else {
+                    val vm: CostViewModel = viewModel(
+                        key = "cost-$vehicleId-$id",
+                        factory = CostViewModel.factory(vehicleId, id.takeIf { it != NEW_ENTRY }),
+                    )
+                    CostForm(vm, onDone = { nav.popBackStack() })
+                }
+            }
             composable(Routes.REMINDER) { Placeholder("Reminder") }
         }
     }
