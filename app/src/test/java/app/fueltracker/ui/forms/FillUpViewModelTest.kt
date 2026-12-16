@@ -9,6 +9,8 @@ import app.fueltracker.data.AppDatabase
 import app.fueltracker.data.Prefs
 import app.fueltracker.data.Repository
 import com.google.common.truth.Truth.assertThat
+import kotlinx.coroutines.async
+import kotlinx.coroutines.awaitAll
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.runBlocking
 import org.junit.After
@@ -110,7 +112,7 @@ class FillUpViewModelTest {
     fun higherOdometerSavesWithEnteredValues(): Unit = runBlocking {
         repo.saveFillUp(fill(17880.0))
         val vm = newVm()
-        vm.onOdometer("18,000".replace(",", "")); vm.onLitres("2"); vm.onPrice("120")
+        vm.onOdometer("18000"); vm.onLitres("2"); vm.onPrice("120")
         vm.onStation("Shell")
         assertThat(vm.save()).isEqualTo(FillUpSaveResult.Saved)
         val saved = repo.fillUps(vehicleId).first().first { it.odometerKm == 18000.0 }
@@ -163,7 +165,7 @@ class FillUpViewModelTest {
         vm.onOdometer("17900")
         assertThat(vm.save()).isEqualTo(FillUpSaveResult.Saved)
         assertThat(repo.fillUps(vehicleId).first().map { it.odometerKm }).containsExactly(17000.0, 17900.0)
-        vm.delete()
+        newVm(id).delete() // a saved form is finished, so delete from a fresh one
         assertThat(repo.fillUps(vehicleId).first().map { it.odometerKm }).containsExactly(17000.0)
     }
 
@@ -177,5 +179,77 @@ class FillUpViewModelTest {
         assertThat(vm.state.value.stationSuggestions).containsExactly("Shell", "Total")
         vm.onStation("sh")
         assertThat(vm.state.value.stationSuggestions).containsExactly("Shell")
+    }
+
+    @Test
+    fun commaGroupedOdometerIsSavedAsThousands(): Unit = runBlocking {
+        val vm = newVm()
+        vm.onOdometer("17,880"); vm.onLitres("2"); vm.onPrice("120")
+        assertThat(vm.save()).isEqualTo(FillUpSaveResult.Saved)
+        assertThat(repo.fillUps(vehicleId).first().single().odometerKm).isEqualTo(17880.0)
+        val vm2 = newVm()
+        vm2.onOdometer("17 880 5x"); vm2.onLitres("2"); vm2.onPrice("120")
+        assertThat(vm2.save()).isEqualTo(FillUpSaveResult.Invalid(FillUpField.ODOMETER))
+    }
+
+    @Test
+    fun typingLoneSeparatorKeepsTheText(): Unit = runBlocking {
+        val vm = newVm()
+        vm.onLitres("2"); vm.onPrice("120")
+        assertThat(vm.state.value.total).isEqualTo("240")
+        vm.onLitres("")
+        vm.onLitres(".")
+        assertThat(vm.state.value.litres).isEqualTo(".")
+        vm.onLitres(",")
+        assertThat(vm.state.value.litres).isEqualTo(",")
+        vm.onLitres("-")
+        assertThat(vm.state.value.litres).isEqualTo("-")
+    }
+
+    @Test
+    fun doubleSaveLeavesOneRow(): Unit = runBlocking {
+        val vm = newVm()
+        vm.onOdometer("100"); vm.onLitres("2"); vm.onPrice("120")
+        val results = listOf(async { vm.save() }, async { vm.save() }).awaitAll()
+        assertThat(results.count { it == FillUpSaveResult.Saved }).isEqualTo(1)
+        assertThat(vm.save()).isEqualTo(FillUpSaveResult.Ignored)
+        assertThat(repo.fillUps(vehicleId).first()).hasSize(1)
+        assertThat(vm.state.value.saving).isFalse()
+    }
+
+    @Test
+    fun doubleDeleteIsHarmlessAndSecondSaveIsIgnored(): Unit = runBlocking {
+        val id = repo.saveFillUp(fill(100.0))
+        val other = repo.saveFillUp(fill(50.0))
+        val vm = newVm(id)
+        listOf(async { vm.delete() }, async { vm.delete() }).awaitAll()
+        assertThat(repo.fillUps(vehicleId).first().map { it.id }).containsExactly(other)
+        assertThat(vm.save()).isEqualTo(FillUpSaveResult.Ignored) // must not re-insert the deleted record
+        assertThat(repo.fillUps(vehicleId).first()).hasSize(1)
+    }
+
+    @Test
+    fun loadIsIdempotent(): Unit = runBlocking {
+        val id = repo.saveFillUp(fill(17880.0))
+        val vm = FillUpViewModel(repo, prefs, vehicleId, id)
+        assertThat(vm.state.value.loaded).isFalse()
+        assertThat(vm.save()).isEqualTo(FillUpSaveResult.Ignored) // not loaded yet
+        vm.load()
+        assertThat(vm.state.value.loaded).isTrue()
+        vm.onOdometer("18000")
+        vm.load()
+        assertThat(vm.state.value.odometer).isEqualTo("18000")
+        assertThat(vm.save()).isEqualTo(FillUpSaveResult.Saved)
+        assertThat(repo.fillUps(vehicleId).first().map { it.odometerKm }).containsExactly(18000.0)
+    }
+
+    @Test
+    fun missingEditIdIsNotFound(): Unit = runBlocking {
+        val vm = newVm(editId = 999)
+        assertThat(vm.state.value.notFound).isTrue()
+        assertThat(vm.state.value.isEdit).isFalse()
+        vm.onOdometer("100"); vm.onLitres("2"); vm.onPrice("120")
+        assertThat(vm.save()).isEqualTo(FillUpSaveResult.Ignored)
+        assertThat(repo.fillUps(vehicleId).first()).isEmpty()
     }
 }

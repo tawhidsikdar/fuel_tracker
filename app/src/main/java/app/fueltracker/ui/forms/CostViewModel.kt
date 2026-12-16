@@ -14,6 +14,8 @@ import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.flow.update
+import kotlinx.coroutines.sync.Mutex
+import kotlinx.coroutines.sync.withLock
 import java.time.LocalDate
 
 enum class CostField { AMOUNT, ODOMETER, REPEAT, CATEGORY }
@@ -22,6 +24,7 @@ sealed interface CostSaveResult {
     /** [markReminderDone] is set when the category is linked to a reminder: the UI then asks to mark it done. */
     data class Saved(val markReminderDone: ReminderKind?) : CostSaveResult
     data class Invalid(val field: CostField) : CostSaveResult
+    data object Ignored : CostSaveResult
 }
 
 data class CostFormState(
@@ -36,6 +39,9 @@ data class CostFormState(
     /** Names of the vehicle's reminders by kind, for the "Mark <reminder> as done?" prompt. */
     val reminderNames: Map<ReminderKind, String> = emptyMap(),
     val isEdit: Boolean = false,
+    val loaded: Boolean = false,
+    val notFound: Boolean = false,
+    val saving: Boolean = false,
 )
 
 /** [editId] null means a new cost. Call [load] once before use. */
@@ -50,8 +56,12 @@ class CostViewModel(
 
     private var editing: Cost? = null
     private var lastSaved: Cost? = null
+    private var finished = false
+    private val loadLock = Mutex()
 
-    suspend fun load() {
+    /** Applies stored values on the first call only; later calls (e.g. after rotation) change nothing. */
+    suspend fun load() = loadLock.withLock {
+        if (_state.value.loaded) return@withLock
         val categories = repo.categories().first()
         val existing = editId?.let { id -> repo.costs(vehicleId).first().firstOrNull { it.id == id } }
         editing = existing
@@ -64,6 +74,7 @@ class CostViewModel(
                 categoryId = existing?.categoryId ?: visible.firstOrNull()?.id,
             )
         }
+        if (editId != null && existing == null) _state.update { it.copy(notFound = true, isEdit = false) }
         if (existing != null) {
             _state.update {
                 it.copy(
@@ -76,6 +87,7 @@ class CostViewModel(
                 )
             }
         }
+        _state.update { it.copy(loaded = true) }
     }
 
     fun onTitle(v: String) = _state.update { it.copy(title = v) }
@@ -86,11 +98,22 @@ class CostViewModel(
     fun onRepeatMonths(v: String) = _state.update { it.copy(repeatMonths = v) }
     fun onNote(v: String) = _state.update { it.copy(note = v) }
 
+    /** Ignored while loading, while another save or delete runs, and once the record is saved or deleted. */
     suspend fun save(): CostSaveResult {
         val s = _state.value
+        if (!s.loaded || s.notFound || s.saving || finished) return CostSaveResult.Ignored
+        _state.update { it.copy(saving = true) }
+        try {
+            return doSave(s)
+        } finally {
+            _state.update { it.copy(saving = false) }
+        }
+    }
+
+    private suspend fun doSave(s: CostFormState): CostSaveResult {
         val amount = s.amount.toNumber()?.takeIf { it > 0 } ?: return CostSaveResult.Invalid(CostField.AMOUNT)
         val category = s.categories.firstOrNull { it.id == s.categoryId } ?: return CostSaveResult.Invalid(CostField.CATEGORY)
-        val odometer = if (s.odometer.isBlank()) null else s.odometer.toNumber() ?: return CostSaveResult.Invalid(CostField.ODOMETER)
+        val odometer = if (s.odometer.isBlank()) null else s.odometer.toOdometer() ?: return CostSaveResult.Invalid(CostField.ODOMETER)
         val repeat = if (s.repeatMonths.isBlank()) null else s.repeatMonths.trim().toIntOrNull()?.takeIf { it > 0 }
             ?: return CostSaveResult.Invalid(CostField.REPEAT)
         val cost = Cost(
@@ -107,6 +130,7 @@ class CostViewModel(
         )
         val id = repo.saveCost(cost)
         lastSaved = cost.copy(id = id)
+        finished = true
         return CostSaveResult.Saved(category.reminderKind)
     }
 
@@ -116,6 +140,16 @@ class CostViewModel(
      */
     suspend fun markReminderDone(kind: ReminderKind) {
         val cost = lastSaved ?: return
+        if (_state.value.saving) return
+        _state.update { it.copy(saving = true) }
+        try {
+            applyMarkDone(cost, kind)
+        } finally {
+            _state.update { it.copy(saving = false) }
+        }
+    }
+
+    private suspend fun applyMarkDone(cost: Cost, kind: ReminderKind) {
         val reminder = repo.reminders(vehicleId).first().firstOrNull { it.kind == kind } ?: return
         val odometer = cost.odometerKm ?: repo.fillUps(vehicleId).first().maxOfOrNull { it.odometerKm }
         repo.saveReminder(
@@ -129,7 +163,15 @@ class CostViewModel(
     }
 
     suspend fun delete() {
-        editing?.let { repo.deleteCost(it.id) }
+        val target = editing ?: return
+        if (_state.value.saving || finished) return
+        _state.update { it.copy(saving = true) }
+        try {
+            repo.deleteCost(target.id)
+            finished = true
+        } finally {
+            _state.update { it.copy(saving = false) }
+        }
     }
 
     companion object {

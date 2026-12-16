@@ -27,17 +27,23 @@ import kotlinx.coroutines.launch
 
 @Composable
 fun FillUpForm(vm: FillUpViewModel, onDone: () -> Unit) {
+    // Pop the back stack at most once, however many taps arrive before the screen goes away.
+    var closed by remember { mutableStateOf(false) }
+    val finish = { if (!closed) { closed = true; onDone() } }
     val s by vm.state.collectAsState()
     val scope = rememberCoroutineScope()
     var invalid by remember { mutableStateOf<FillUpField?>(null) }
     var confirm by remember { mutableStateOf<String?>(null) }
     LaunchedEffect(vm) { vm.load() }
+    LaunchedEffect(s.notFound) { if (s.notFound) finish() } // the record being edited no longer exists
+    val enabled = s.loaded && !s.saving
 
     fun save(confirmed: Boolean) = scope.launch {
         when (val r = vm.save(confirmed)) {
-            FillUpSaveResult.Saved -> onDone()
+            FillUpSaveResult.Saved -> finish()
             is FillUpSaveResult.NeedsConfirm -> confirm = r.message
             is FillUpSaveResult.Invalid -> invalid = r.field
+            FillUpSaveResult.Ignored -> Unit
         }
     }
 
@@ -48,21 +54,21 @@ fun FillUpForm(vm: FillUpViewModel, onDone: () -> Unit) {
         Text(if (s.isEdit) "Edit fill-up" else "Add fill-up", style = MaterialTheme.typography.headlineMedium)
         NumberField(
             s.odometer, { invalid = null; vm.onOdometer(it) }, "Odometer (km)",
-            decimal = false,
+            decimal = false, enabled = enabled,
             isError = invalid == FillUpField.ODOMETER,
             supportingText = if (invalid == FillUpField.ODOMETER) "Enter the odometer reading" else s.odometerHint,
         )
         val amountsError = invalid == FillUpField.LITRES
-        NumberField(s.litres, { invalid = null; vm.onLitres(it) }, "Litres", isError = amountsError)
-        NumberField(s.price, { invalid = null; vm.onPrice(it) }, "Price per litre")
+        NumberField(s.litres, { invalid = null; vm.onLitres(it) }, "Litres", isError = amountsError, enabled = enabled)
+        NumberField(s.price, { invalid = null; vm.onPrice(it) }, "Price per litre", enabled = enabled)
         NumberField(
-            s.total, { invalid = null; vm.onTotal(it) }, "Total cost", isError = amountsError,
+            s.total, { invalid = null; vm.onTotal(it) }, "Total cost", isError = amountsError, enabled = enabled,
             supportingText = if (amountsError) "Fill in any two of litres, price and total" else null,
         )
-        DateField(s.date, vm::onDate)
+        DateField(s.date, enabled, vm::onDate)
         Column {
             OutlinedTextField(
-                s.station, vm::onStation, label = { Text("Station (optional)") }, singleLine = true,
+                s.station, vm::onStation, label = { Text("Station (optional)") }, singleLine = true, enabled = enabled,
                 modifier = Modifier.fillMaxWidth().then(FormTarget),
             )
             s.stationSuggestions.take(5).forEach { name ->
@@ -72,15 +78,16 @@ fun FillUpForm(vm: FillUpViewModel, onDone: () -> Unit) {
                 )
             }
         }
-        LabeledSwitchRow("Full tank", s.full, vm::onFull)
-        LabeledSwitchRow("Missed the previous fill-up", s.missedPrevious, vm::onMissedPrevious)
+        LabeledSwitchRow("Full tank", s.full, enabled, vm::onFull)
+        LabeledSwitchRow("Missed the previous fill-up", s.missedPrevious, enabled, vm::onMissedPrevious)
         OutlinedTextField(
-            s.note, vm::onNote, label = { Text("Note (optional)") },
+            s.note, vm::onNote, label = { Text("Note (optional)") }, enabled = enabled,
             modifier = Modifier.fillMaxWidth().then(FormTarget),
         )
         FormButtons(
+            enabled = enabled,
             onSave = { save(false) },
-            onDelete = if (s.isEdit) ({ scope.launch { vm.delete(); onDone() } }) else null,
+            onDelete = if (s.isEdit) ({ scope.launch { vm.delete(); finish() } }) else null,
         )
     }
 
@@ -88,7 +95,7 @@ fun FillUpForm(vm: FillUpViewModel, onDone: () -> Unit) {
         AlertDialog(
             onDismissRequest = { confirm = null },
             text = { Text(message) },
-            confirmButton = { TextButton(onClick = { confirm = null; save(true) }, modifier = FormTarget) { Text("Save anyway") } },
+            confirmButton = { TextButton(onClick = { confirm = null; save(true) }, enabled = enabled, modifier = FormTarget) { Text("Save anyway") } },
             dismissButton = { TextButton(onClick = { confirm = null }, modifier = FormTarget) { Text("Cancel") } },
         )
     }

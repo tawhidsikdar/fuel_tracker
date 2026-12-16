@@ -38,12 +38,14 @@ internal fun NumberField(
     decimal: Boolean = true,
     isError: Boolean = false,
     supportingText: String? = null,
+    enabled: Boolean = true,
 ) {
     OutlinedTextField(
         value = value,
         onValueChange = onChange,
         label = { Text(label) },
         singleLine = true,
+        enabled = enabled,
         isError = isError,
         supportingText = supportingText?.takeIf { it.isNotEmpty() }?.let { { Text(it) } },
         keyboardOptions = KeyboardOptions(keyboardType = if (decimal) KeyboardType.Decimal else KeyboardType.Number),
@@ -53,9 +55,9 @@ internal fun NumberField(
 
 @OptIn(androidx.compose.material3.ExperimentalMaterial3Api::class)
 @Composable
-internal fun DateField(date: LocalDate, onChange: (LocalDate) -> Unit) {
+internal fun DateField(date: LocalDate, enabled: Boolean, onChange: (LocalDate) -> Unit) {
     var open by remember { mutableStateOf(false) }
-    OutlinedButton(onClick = { open = true }, modifier = Modifier.fillMaxWidth().then(FormTarget)) {
+    OutlinedButton(onClick = { open = true }, enabled = enabled, modifier = Modifier.fillMaxWidth().then(FormTarget)) {
         Text("Date: $date")
     }
     if (open) {
@@ -77,19 +79,19 @@ internal fun DateField(date: LocalDate, onChange: (LocalDate) -> Unit) {
 }
 
 @Composable
-internal fun FormButtons(onSave: () -> Unit, onDelete: (() -> Unit)?) {
-    Button(onClick = onSave, modifier = Modifier.fillMaxWidth().then(FormTarget)) { Text("Save") }
+internal fun FormButtons(enabled: Boolean, onSave: () -> Unit, onDelete: (() -> Unit)?) {
+    Button(onClick = onSave, enabled = enabled, modifier = Modifier.fillMaxWidth().then(FormTarget)) { Text("Save") }
     if (onDelete != null) {
-        TextButton(onClick = onDelete, modifier = Modifier.fillMaxWidth().then(FormTarget)) {
+        TextButton(onClick = onDelete, enabled = enabled, modifier = Modifier.fillMaxWidth().then(FormTarget)) {
             Text("Delete", color = MaterialTheme.colorScheme.error)
         }
     }
 }
 
 @Composable
-internal fun LabeledSwitchRow(label: String, checked: Boolean, onChange: (Boolean) -> Unit) {
+internal fun LabeledSwitchRow(label: String, checked: Boolean, enabled: Boolean, onChange: (Boolean) -> Unit) {
     Row(Modifier.fillMaxWidth().then(FormTarget).padding(vertical = 4.dp)) {
-        androidx.compose.material3.Checkbox(checked, onChange)
+        androidx.compose.material3.Checkbox(checked, onChange, enabled = enabled)
         Text(label, Modifier.padding(start = 8.dp, top = 12.dp))
     }
 }

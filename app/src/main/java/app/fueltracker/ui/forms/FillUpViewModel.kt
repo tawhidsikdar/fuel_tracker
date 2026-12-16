@@ -15,6 +15,8 @@ import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.flow.update
+import kotlinx.coroutines.sync.Mutex
+import kotlinx.coroutines.sync.withLock
 import java.time.LocalDate
 import java.time.LocalDateTime
 
@@ -24,6 +26,7 @@ sealed interface FillUpSaveResult {
     data object Saved : FillUpSaveResult
     data class NeedsConfirm(val message: String) : FillUpSaveResult
     data class Invalid(val field: FillUpField) : FillUpSaveResult
+    data object Ignored : FillUpSaveResult
 }
 
 data class FillUpFormState(
@@ -39,6 +42,9 @@ data class FillUpFormState(
     val note: String = "",
     val knownStations: List<String> = emptyList(),
     val isEdit: Boolean = false,
+    val loaded: Boolean = false,
+    val notFound: Boolean = false,
+    val saving: Boolean = false,
     /** Litres/price/total in the order the user edited them, oldest first. */
     val editOrder: List<FillUpField> = emptyList(),
 ) {
@@ -57,8 +63,12 @@ class FillUpViewModel(
     val state: StateFlow<FillUpFormState> = _state
 
     private var editing: FillUp? = null
+    private var finished = false
+    private val loadLock = Mutex()
 
-    suspend fun load() {
+    /** Applies stored values on the first call only; later calls (e.g. after rotation) change nothing. */
+    suspend fun load() = loadLock.withLock {
+        if (_state.value.loaded) return@withLock
         val all = repo.fillUps(vehicleId).first()
         val existing = editId?.let { id -> all.firstOrNull { it.id == id } }
         editing = existing
@@ -70,6 +80,7 @@ class FillUpViewModel(
                 knownStations = others.mapNotNull { f -> f.station?.trim()?.takeIf { s -> s.isNotEmpty() } }.distinct().sorted(),
             )
         }
+        if (editId != null && existing == null) _state.update { it.copy(notFound = true, isEdit = false) }
         if (existing != null) {
             _state.update {
                 it.copy(
@@ -85,6 +96,7 @@ class FillUpViewModel(
                 )
             }
         }
+        _state.update { it.copy(loaded = true) }
     }
 
     fun onOdometer(v: String) = _state.update { it.copy(odometer = v) }
@@ -101,6 +113,7 @@ class FillUpViewModel(
         val order = s.editOrder.filter { it != field } + field
         var next = s.withField(field, text).copy(editOrder = order)
         if (text.isBlank()) return@update next // clearing a field must not refill it
+        if (text.toNumber() == null) return@update next // half-typed ("." or "-"): leave it alone
         val values = mapOf(
             FillUpField.LITRES to next.litres.toNumber(),
             FillUpField.PRICE to next.price.toNumber(),
@@ -132,9 +145,20 @@ class FillUpViewModel(
         else -> copy(total = text)
     }
 
+    /** Ignored while loading, while another save or delete runs, and once the record is saved or deleted. */
     suspend fun save(confirmed: Boolean = false): FillUpSaveResult {
         val s = _state.value
-        val odometer = s.odometer.toNumber() ?: return FillUpSaveResult.Invalid(FillUpField.ODOMETER)
+        if (!s.loaded || s.notFound || s.saving || finished) return FillUpSaveResult.Ignored
+        _state.update { it.copy(saving = true) }
+        try {
+            return doSave(s, confirmed)
+        } finally {
+            _state.update { it.copy(saving = false) }
+        }
+    }
+
+    private suspend fun doSave(s: FillUpFormState, confirmed: Boolean): FillUpSaveResult {
+        val odometer = s.odometer.toOdometer() ?: return FillUpSaveResult.Invalid(FillUpField.ODOMETER)
         val amounts = FillUpMath.complete(s.litres.toNumber(), s.price.toNumber(), s.total.toNumber())
             ?: return FillUpSaveResult.Invalid(FillUpField.LITRES)
         if (!confirmed) {
@@ -164,11 +188,21 @@ class FillUpViewModel(
         // A new fill-up starts a fresh tank: both low-fuel and refuel alerts may fire again.
         prefs.setFuelLowSent(false)
         prefs.setRefuelAlertSentForFillUpId(null)
+        finished = true
         return FillUpSaveResult.Saved
     }
 
     suspend fun delete() {
-        editing?.let { repo.deleteFillUp(it.id) }
+        val s = _state.value
+        val target = editing ?: return
+        if (s.saving || finished) return
+        _state.update { it.copy(saving = true) }
+        try {
+            repo.deleteFillUp(target.id)
+            finished = true
+        } finally {
+            _state.update { it.copy(saving = false) }
+        }
     }
 
     companion object {

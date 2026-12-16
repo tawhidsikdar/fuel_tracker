@@ -10,6 +10,8 @@ import app.fueltracker.data.AppDatabase
 import app.fueltracker.data.Prefs
 import app.fueltracker.data.Repository
 import com.google.common.truth.Truth.assertThat
+import kotlinx.coroutines.async
+import kotlinx.coroutines.awaitAll
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.runBlocking
 import org.junit.After
@@ -118,7 +120,52 @@ class CostViewModelTest {
         edit.onAmount("60")
         edit.save()
         assertThat(repo.costs(vehicleId).first().single().amount).isEqualTo(60.0)
-        edit.delete()
+        newVm(id).delete()
         assertThat(repo.costs(vehicleId).first()).isEmpty()
+    }
+
+    @Test
+    fun commaGroupedOdometer(): Unit = runBlocking {
+        val vm = newVm()
+        vm.onAmount("10"); vm.onOdometer("17,880")
+        assertThat(vm.save()).isInstanceOf(CostSaveResult.Saved::class.java)
+        assertThat(repo.costs(vehicleId).first().single().odometerKm).isEqualTo(17880.0)
+    }
+
+    @Test
+    fun doubleSaveLeavesOneRow(): Unit = runBlocking {
+        val vm = newVm()
+        vm.onAmount("10")
+        val results = listOf(async { vm.save() }, async { vm.save() }).awaitAll()
+        assertThat(results.count { it is CostSaveResult.Saved }).isEqualTo(1)
+        assertThat(vm.save()).isEqualTo(CostSaveResult.Ignored)
+        assertThat(repo.costs(vehicleId).first()).hasSize(1)
+    }
+
+    @Test
+    fun loadIsIdempotentAndKeepsChosenCategory(): Unit = runBlocking {
+        val vm = CostViewModel(repo, prefs, vehicleId, null)
+        assertThat(vm.state.value.loaded).isFalse()
+        vm.load()
+        val parking = categoryId("Parking")
+        vm.onCategory(parking); vm.onTitle("kept")
+        vm.load()
+        assertThat(vm.state.value.categoryId).isEqualTo(parking)
+        assertThat(vm.state.value.title).isEqualTo("kept")
+    }
+
+    @Test
+    fun editEditsSurviveSecondLoadAndMissingIdIsNotFound(): Unit = runBlocking {
+        val a = newVm()
+        a.onCategory(categoryId("Repair")); a.onAmount("55"); a.save()
+        val id = repo.costs(vehicleId).first().single().id
+        val vm = newVm(id)
+        vm.onAmount("77"); vm.load()
+        assertThat(vm.state.value.amount).isEqualTo("77")
+        val missing = newVm(999)
+        assertThat(missing.state.value.notFound).isTrue()
+        missing.onAmount("5")
+        assertThat(missing.save()).isEqualTo(CostSaveResult.Ignored)
+        assertThat(repo.costs(vehicleId).first()).hasSize(1)
     }
 }

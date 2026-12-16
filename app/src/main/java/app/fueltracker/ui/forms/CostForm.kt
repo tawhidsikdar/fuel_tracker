@@ -30,12 +30,17 @@ import kotlinx.coroutines.launch
 
 @Composable
 fun CostForm(vm: CostViewModel, onDone: () -> Unit) {
+    // Pop the back stack at most once, however many taps arrive before the screen goes away.
+    var closed by remember { mutableStateOf(false) }
+    val finish = { if (!closed) { closed = true; onDone() } }
     val s by vm.state.collectAsState()
     val scope = rememberCoroutineScope()
     var invalid by remember { mutableStateOf<CostField?>(null) }
     var markDone by remember { mutableStateOf<ReminderKind?>(null) }
     var menu by remember { mutableStateOf(false) }
     LaunchedEffect(vm) { vm.load() }
+    LaunchedEffect(s.notFound) { if (s.notFound) finish() } // the record being edited no longer exists
+    val enabled = s.loaded && !s.saving
 
     Column(
         Modifier.fillMaxSize().verticalScroll(rememberScrollState()).padding(24.dp),
@@ -43,21 +48,21 @@ fun CostForm(vm: CostViewModel, onDone: () -> Unit) {
     ) {
         Text(if (s.isEdit) "Edit cost" else "Add cost", style = MaterialTheme.typography.headlineMedium)
         OutlinedTextField(
-            s.title, vm::onTitle, label = { Text("Title (optional)") }, singleLine = true,
+            s.title, vm::onTitle, label = { Text("Title (optional)") }, singleLine = true, enabled = enabled,
             modifier = Modifier.fillMaxWidth().then(FormTarget),
         )
         NumberField(
-            s.amount, { invalid = null; vm.onAmount(it) }, "Amount",
+            s.amount, { invalid = null; vm.onAmount(it) }, "Amount", enabled = enabled,
             isError = invalid == CostField.AMOUNT,
             supportingText = if (invalid == CostField.AMOUNT) "Enter an amount above 0" else null,
         )
-        DateField(s.date, vm::onDate)
+        DateField(s.date, enabled, vm::onDate)
         NumberField(
             s.odometer, { invalid = null; vm.onOdometer(it) }, "Odometer (km, optional)",
-            decimal = false, isError = invalid == CostField.ODOMETER,
+            decimal = false, enabled = enabled, isError = invalid == CostField.ODOMETER,
         )
         Column {
-            OutlinedButton(onClick = { menu = true }, modifier = Modifier.fillMaxWidth().then(FormTarget)) {
+            OutlinedButton(onClick = { menu = true }, enabled = enabled, modifier = Modifier.fillMaxWidth().then(FormTarget)) {
                 Text("Category: " + (s.categories.firstOrNull { it.id == s.categoryId }?.name ?: "—"))
             }
             DropdownMenu(expanded = menu, onDismissRequest = { menu = false }) {
@@ -68,35 +73,37 @@ fun CostForm(vm: CostViewModel, onDone: () -> Unit) {
         }
         NumberField(
             s.repeatMonths, { invalid = null; vm.onRepeatMonths(it) }, "Repeat every N months (optional)",
-            decimal = false, isError = invalid == CostField.REPEAT,
+            decimal = false, enabled = enabled, isError = invalid == CostField.REPEAT,
             supportingText = if (invalid == CostField.REPEAT) "Enter a whole number of months" else null,
         )
         OutlinedTextField(
-            s.note, vm::onNote, label = { Text("Note (optional)") },
+            s.note, vm::onNote, label = { Text("Note (optional)") }, enabled = enabled,
             modifier = Modifier.fillMaxWidth().then(FormTarget),
         )
         FormButtons(
+            enabled = enabled,
             onSave = {
                 scope.launch {
                     when (val r = vm.save()) {
-                        is CostSaveResult.Saved -> if (r.markReminderDone != null) markDone = r.markReminderDone else onDone()
+                        is CostSaveResult.Saved -> if (r.markReminderDone != null) markDone = r.markReminderDone else finish()
                         is CostSaveResult.Invalid -> invalid = r.field
+                        CostSaveResult.Ignored -> Unit
                     }
                 }
             },
-            onDelete = if (s.isEdit) ({ scope.launch { vm.delete(); onDone() } }) else null,
+            onDelete = if (s.isEdit) ({ scope.launch { vm.delete(); finish() } }) else null,
         )
     }
 
     markDone?.let { kind ->
         val name = s.reminderNames[kind] ?: "reminder"
         AlertDialog(
-            onDismissRequest = { markDone = null; onDone() },
+            onDismissRequest = { markDone = null; finish() },
             text = { Text("Mark $name as done?") },
             confirmButton = {
-                TextButton(onClick = { scope.launch { vm.markReminderDone(kind); markDone = null; onDone() } }, modifier = FormTarget) { Text("Mark done") }
+                TextButton(onClick = { scope.launch { vm.markReminderDone(kind); markDone = null; finish() } }, enabled = !s.saving, modifier = FormTarget) { Text("Mark done") }
             },
-            dismissButton = { TextButton(onClick = { markDone = null; onDone() }, modifier = FormTarget) { Text("Not now") } },
+            dismissButton = { TextButton(onClick = { markDone = null; finish() }, modifier = FormTarget) { Text("Not now") } },
         )
     }
 }
