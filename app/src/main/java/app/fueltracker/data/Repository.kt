@@ -1,0 +1,144 @@
+package app.fueltracker.data
+
+import androidx.room.withTransaction
+import app.fueltracker.core.io.BackupData
+import app.fueltracker.core.io.ImportPlan
+import app.fueltracker.core.model.Cost
+import app.fueltracker.core.model.CostCategory
+import app.fueltracker.core.model.FillUp
+import app.fueltracker.core.model.Reminder
+import app.fueltracker.core.model.ReminderKind
+import app.fueltracker.core.model.Ride
+import app.fueltracker.core.model.TrackingPeriod
+import app.fueltracker.core.model.Vehicle
+import kotlinx.coroutines.flow.Flow
+import kotlinx.coroutines.flow.map
+import java.time.Instant
+
+class Repository(private val db: AppDatabase, private val prefs: Prefs) {
+    fun vehicles(): Flow<List<Vehicle>> = db.vehicles().observeAll().map { l -> l.map { it.toModel() } }
+    fun fillUps(vehicleId: Long): Flow<List<FillUp>> = db.fillUps().observe(vehicleId).map { l -> l.map { it.toModel() } }
+    fun costs(vehicleId: Long): Flow<List<Cost>> = db.costs().observe(vehicleId).map { l -> l.map { it.toModel() } }
+    fun categories(): Flow<List<CostCategory>> = db.categories().observeAll().map { l -> l.map { it.toModel() } }
+    fun reminders(vehicleId: Long): Flow<List<Reminder>> = db.reminders().observe(vehicleId).map { l -> l.map { it.toModel() } }
+    fun rides(vehicleId: Long): Flow<List<Ride>> = db.rides().observe(vehicleId).map { l -> l.map { it.toModel() } }
+    fun trackingPeriods(): Flow<List<TrackingPeriod>> = db.trackingPeriods().observeAll().map { l -> l.map { it.toModel() } }
+
+    // An id of 0 means insert; anything else updates. Each returns the row id.
+    suspend fun saveVehicle(v: Vehicle): Long =
+        if (v.id == 0L) db.vehicles().insert(v.toEntity()) else { db.vehicles().update(v.toEntity()); v.id }
+
+    suspend fun saveFillUp(f: FillUp): Long =
+        if (f.id == 0L) db.fillUps().insert(f.toEntity()) else { db.fillUps().update(f.toEntity()); f.id }
+
+    suspend fun saveCost(c: Cost): Long =
+        if (c.id == 0L) db.costs().insert(c.toEntity()) else { db.costs().update(c.toEntity()); c.id }
+
+    suspend fun saveCategory(c: CostCategory): Long =
+        if (c.id == 0L) db.categories().insert(c.toEntity()) else { db.categories().update(c.toEntity()); c.id }
+
+    suspend fun saveReminder(r: Reminder): Long =
+        if (r.id == 0L) db.reminders().insert(r.toEntity()) else { db.reminders().update(r.toEntity()); r.id }
+
+    suspend fun saveRide(r: Ride): Long =
+        if (r.id == 0L) db.rides().insert(r.toEntity()) else { db.rides().update(r.toEntity()); r.id }
+
+    /** Tracking periods have no id in the model: this always inserts. */
+    suspend fun saveTrackingPeriod(p: TrackingPeriod): Long = db.trackingPeriods().insert(p.toEntity())
+
+    /** Ends any period that is still open. */
+    suspend fun closeOpenTrackingPeriod(end: Instant) = db.trackingPeriods().closeOpen(end)
+
+    suspend fun deleteVehicle(id: Long) = db.vehicles().delete(id)
+    suspend fun deleteFillUp(id: Long) = db.fillUps().delete(id)
+    suspend fun deleteCost(id: Long) = db.costs().delete(id)
+    suspend fun deleteReminder(id: Long) = db.reminders().delete(id)
+    suspend fun deleteRide(id: Long) = db.rides().delete(id)
+
+    /** Adds the Oil change and Service reminders a vehicle is missing. */
+    suspend fun ensureBuiltInReminders(vehicleId: Long) {
+        val existing = db.reminders().getForVehicle(vehicleId).map { it.kind }.toSet()
+        if (ReminderKind.OIL_CHANGE !in existing) {
+            db.reminders().insert(
+                Reminder(0, vehicleId, ReminderKind.OIL_CHANGE, "Oil change", null, null, null, null).toEntity(),
+            )
+        }
+        if (ReminderKind.SERVICE !in existing) {
+            db.reminders().insert(
+                Reminder(0, vehicleId, ReminderKind.SERVICE, "Service", 3000.0, 3, null, null).toEntity(),
+            )
+        }
+    }
+
+    /** Inserts the default categories, only when there are none. */
+    suspend fun seedDefaults() = db.withTransaction {
+        if (db.categories().count() > 0) return@withTransaction
+        val defaults = listOf(
+            "Oil change" to ReminderKind.OIL_CHANGE,
+            "Service" to ReminderKind.SERVICE,
+            "Repair" to null,
+            "Parts" to null,
+            "Insurance" to null,
+            "Tax and registration" to null,
+            "Parking" to null,
+            "Tolls" to null,
+            "Washing" to null,
+            "Accessories" to null,
+            "Other" to null,
+        )
+        defaults.forEach { (name, kind) -> db.categories().insert(CostCategory(0, name, false, kind).toEntity()) }
+    }
+
+    suspend fun applyImport(plan: ImportPlan): Long = db.withTransaction {
+        val wanted = plan.vehicle.vehicle.name.trim().lowercase()
+        val existing = db.vehicles().getAll().firstOrNull { it.name.trim().lowercase() == wanted }
+        val vehicleId = existing?.id
+            ?: db.vehicles().insert(plan.vehicle.vehicle.copy(id = 0).toEntity()).also { ensureBuiltInReminders(it) }
+
+        val inserted = HashMap<Long, Long>()
+        for (c in plan.newCategories) {
+            inserted[c.id] = db.categories().insert(c.copy(id = 0).toEntity())
+        }
+        var otherId: Long? = null
+        suspend fun other(): Long = otherId ?: (
+            db.categories().getAll().firstOrNull { it.name.trim().equals("Other", ignoreCase = true) }?.id
+                ?: db.categories().insert(CostCategory(0, "Other").toEntity())
+            ).also { otherId = it }
+
+        db.fillUps().insertAll(plan.newFillUps.map { it.copy(id = 0, vehicleId = vehicleId).toEntity() })
+        db.costs().insertAll(
+            plan.newCosts.map { c ->
+                val categoryId = plan.categoryIdMap[c.categoryId] ?: inserted[c.categoryId] ?: other()
+                c.copy(id = 0, vehicleId = vehicleId, categoryId = categoryId).toEntity()
+            },
+        )
+        vehicleId
+    }
+
+    suspend fun exportBackup(): BackupData = BackupData(
+        exportedAt = Instant.now().toString(),
+        vehicles = db.vehicles().getAll().map { it.toModel() },
+        fillUps = db.fillUps().getAll().map { it.toModel() },
+        costs = db.costs().getAll().map { it.toModel() },
+        categories = db.categories().getAll().map { it.toModel() },
+        reminders = db.reminders().getAll().map { it.toModel() },
+        rides = db.rides().getAll().map { it.toModel() },
+        trackingPeriods = db.trackingPeriods().getAll().map { it.toModel() },
+        settings = prefs.asMap(),
+    )
+
+    suspend fun restoreBackup(d: BackupData) {
+        db.withTransaction {
+            db.fillUps().clear(); db.costs().clear(); db.reminders().clear(); db.rides().clear()
+            db.trackingPeriods().clear(); db.categories().clear(); db.vehicles().clear()
+            db.vehicles().insertAll(d.vehicles.map { it.toEntity() })
+            db.categories().insertAll(d.categories.map { it.toEntity() })
+            db.fillUps().insertAll(d.fillUps.map { it.toEntity() })
+            db.costs().insertAll(d.costs.map { it.toEntity() })
+            db.reminders().insertAll(d.reminders.map { it.toEntity() })
+            db.rides().insertAll(d.rides.map { it.toEntity() })
+            db.trackingPeriods().insertAll(d.trackingPeriods.map { it.toEntity() })
+        }
+        prefs.restore(d.settings)
+    }
+}
