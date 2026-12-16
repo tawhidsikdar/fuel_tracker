@@ -11,6 +11,9 @@ import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.vector.ImageVector
@@ -52,8 +55,11 @@ private val tabs = listOf(
 fun AppNav(nav: NavHostController = rememberNavController()) {
     val app = LocalContext.current.applicationContext as FuelTrackerApp
     val prefs by app.container.prefs.data.collectAsState(initial = null)
+    // Fixed by the first read: changing the start destination later would re-create the graph.
+    var startRoute by remember { mutableStateOf<String?>(null) }
     val loaded = prefs ?: return // wait for the first read so the start route is right
-    val start = if (loaded.onboardingDone) Routes.HOME else Routes.ONBOARDING
+    if (startRoute == null) startRoute = if (loaded.onboardingDone) Routes.HOME else Routes.ONBOARDING
+    val start = startRoute ?: return
     val backStack by nav.currentBackStackEntryAsState()
     val route = backStack?.destination?.route
 
