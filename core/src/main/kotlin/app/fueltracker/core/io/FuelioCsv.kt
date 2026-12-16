@@ -58,7 +58,7 @@ object FuelioCsv {
             header.forEachIndexed { i, h -> putIfAbsent(normalise(h), i) }
         }
 
-        fun has(column: String) = column in index
+        fun rawName(column: String): String = index[column]?.let { header[it].trim() } ?: column
 
         fun get(row: Record, column: String): String? {
             val i = index[column] ?: return null
@@ -71,7 +71,7 @@ object FuelioCsv {
 
     fun parse(text: String): FuelioParseResult {
         val warnings = mutableListOf<String>()
-        val sections = splitSections(readRecords(text), warnings)
+        val sections = splitSections(readRecords(text, warnings), warnings)
         val vehicleSection = sections.firstOrNull { it.name == "Vehicle" }
         val logSection = sections.firstOrNull { it.name == "Log" }
         if (vehicleSection == null && logSection == null) {
@@ -139,8 +139,11 @@ object FuelioCsv {
                     val section = Section(name, header.line, header.fields, rows)
                     val knownColumns = KNOWN_COLUMNS.getValue(name)
                     val warned = mutableSetOf<String>()
+                    val names = mutableSetOf<String>()
                     for (raw in section.header) {
-                        if (normalise(raw) !in knownColumns && warned.add(raw)) {
+                        if (!names.add(normalise(raw))) {
+                            warnings += "Duplicate column \"$raw\" in $name ignored"
+                        } else if (normalise(raw) !in knownColumns && warned.add(raw)) {
                             warnings += "Ignored unknown column \"$raw\" in $name"
                         }
                     }
@@ -204,8 +207,8 @@ object FuelioCsv {
         val odo = number(section.get(row, "odo")) ?: throw RowError("missing odometer")
         val litres = number(section.get(row, "fuel")) ?: throw RowError("missing litres")
         if (litres <= 0.0) throw RowError("litres must be above zero")
-        val total = number(section.get(row, "price"))?.takeIf { it > 0.0 }
-        val perLitre = number(section.get(row, "volumeprice"))?.takeIf { it > 0.0 }
+        val total = optional(section, row, "price", warnings, allowNegative = false)?.takeIf { it > 0.0 }
+        val perLitre = optional(section, row, "volumeprice", warnings, allowNegative = false)?.takeIf { it > 0.0 }
 
         val amounts = when {
             total != null && perLitre != null -> Pair(perLitre, total)
@@ -253,18 +256,34 @@ object FuelioCsv {
         val result = mutableListOf<Cost>()
         for (row in section.rows) {
             try {
+                val title = text(section.get(row, "costtitle"))
+                val label = title ?: ""
+                if (section.get(row, "isincome")?.trim() == "1") {
+                    warnings += "Skipped income entry \"$label\" on line ${row.line} (income is not supported)"
+                    continue
+                }
+                if (section.get(row, "istemplate")?.trim() == "1") {
+                    warnings += "Skipped template entry \"$label\" on line ${row.line}"
+                    continue
+                }
                 val date = dateTime(section.get(row, "date"))?.toLocalDate() ?: throw RowError("missing or unreadable date")
                 val categoryId = number(section.get(row, "costtypeid"))?.toLong() ?: throw RowError("missing category id")
                 val amount = number(section.get(row, "cost")) ?: throw RowError("missing cost")
-                val repeat = number(section.get(row, "repeatmonths"))?.toInt()?.takeIf { it > 0 }
+                val repeat = optional(section, row, "repeatmonths", warnings)?.toInt()?.takeIf { it > 0 }
+                val repeatKm = optional(section, row, "repeatodo", warnings)?.takeIf { it > 0.0 }
+                if (repeatKm != null) {
+                    val km = if (repeatKm == Math.rint(repeatKm)) repeatKm.toLong().toString() else repeatKm.toString()
+                    warnings += "Cost \"$label\" on line ${row.line} repeats every $km km; " +
+                        "distance-based repeats are not supported, so it was imported once"
+                }
                 result += Cost(
                     id = 0,
                     vehicleId = 0,
                     date = date,
                     categoryId = categoryId,
-                    title = text(section.get(row, "costtitle")),
+                    title = title,
                     amount = amount,
-                    odometerKm = number(section.get(row, "odo"))?.takeIf { it > 0.0 },
+                    odometerKm = optional(section, row, "odo", warnings)?.takeIf { it > 0.0 },
                     note = text(section.get(row, "notes")),
                     repeatEveryMonths = repeat,
                     repeatOriginId = null,
@@ -277,6 +296,27 @@ object FuelioCsv {
     }
 
     // ---- values ---------------------------------------------------------------------------
+
+    /** An optional numeric column: empty is missing; invalid text is ignored with a warning and the row is kept. */
+    private fun optional(
+        section: Section, row: Record, column: String, warnings: MutableList<String>, allowNegative: Boolean = true,
+    ): Double? {
+        val raw = section.get(row, column)
+        val value = try {
+            number(raw)
+        } catch (_: RowError) {
+            null.also { invalid(section, row, column, raw, warnings) }
+        } ?: return null
+        if (!allowNegative && value < 0.0) {
+            invalid(section, row, column, raw, warnings)
+            return null
+        }
+        return value
+    }
+
+    private fun invalid(section: Section, row: Record, column: String, raw: String?, warnings: MutableList<String>) {
+        warnings += "Ignored invalid ${section.rawName(column)} value \"${raw?.trim()}\" on line ${row.line}"
+    }
 
     private fun text(value: String?): String? = value?.takeIf { it.isNotBlank() }
 
@@ -315,7 +355,7 @@ object FuelioCsv {
     // ---- RFC 4180 reader ------------------------------------------------------------------
 
     /** Records with the 1-based physical line each one starts on. Blank lines are dropped. */
-    private fun readRecords(input: String): List<Record> {
+    private fun readRecords(input: String, warnings: MutableList<String>): List<Record> {
         val text = input.removePrefix("\uFEFF")
         val records = mutableListOf<Record>()
         var fields = mutableListOf<String>()
@@ -357,7 +397,11 @@ object FuelioCsv {
             }
             i++
         }
-        if (field.isNotEmpty() || fields.isNotEmpty() || fieldWasQuoted) endRecord()
+        if (inQuotes) {
+            warnings += "Unterminated quoted field starting at line $recordLine; the rest of the file could not be read"
+        } else if (field.isNotEmpty() || fields.isNotEmpty() || fieldWasQuoted) {
+            endRecord()
+        }
         return records
     }
 }

@@ -300,4 +300,102 @@ class FuelioCsvTest {
         assertThat(r.warnings).hasSize(1)
         assertThat(r.warnings[0]).contains("line 11")
     }
+
+    // ---- hardening ----------------------------------------------------------------------
+
+    private val logCols = "Data,Odo (km),Fuel (litres),Price (optional),VolumePrice,Notes (optional)\n"
+    private val costCols = "\"## Costs\"\nCostTitle,Date,Odo,CostTypeID,Notes,Cost,RepeatMonths,RepeatOdo,isIncome,isTemplate\n"
+
+    @Test fun unterminatedQuoteIsReportedAndRowSkipped() {
+        val text = vehicleBlock + logHeader + logCols +
+            "2026-01-02,100,5.0,600,120,fine\n" + // line 6
+            "2026-01-03,200,5.0,600,120,\"never closed\n" + // line 7
+            "2026-01-04,300,5.0,600,120,later\n" +
+            costCols.replace("\"## Costs\"", "## Costs") + "Oil,2026-01-10,0,2,,900,0,0,0,0\n"
+        val r = FuelioCsv.parse(text)
+        assertThat(r.warnings).contains("Unterminated quoted field starting at line 7; the rest of the file could not be read")
+        assertThat(r.vehicles[0].fillUps.map { it.odometerKm }).containsExactly(100.0)
+        assertThat(r.vehicles[0].fillUps.none { it.note?.contains("never closed") == true }).isTrue()
+    }
+
+    @Test fun incomeTemplateAndRepeatOdoCosts() {
+        val text = vehicleBlock + costCols +
+            "Salary,2026-01-10,0,2,,900,0,0,1,0\n" + // line 6
+            "Tmpl,2026-01-11,0,2,,10,0,0,0,1\n" + // line 6
+            "Belt,2026-01-12,0,2,,50,0,5000,0,0\n" // line 7
+        val r = FuelioCsv.parse(text)
+        assertThat(r.vehicles[0].costs.map { it.title }).containsExactly("Belt")
+        assertThat(r.warnings).containsExactly(
+            "Skipped income entry \"Salary\" on line 6 (income is not supported)",
+            "Skipped template entry \"Tmpl\" on line 7",
+            "Cost \"Belt\" on line 8 repeats every 5000 km; distance-based repeats are not supported, so it was imported once",
+        ).inOrder()
+    }
+
+    @Test fun invalidOptionalNumbersKeepTheRow() {
+        val text = vehicleBlock + logHeader + logCols +
+            "2026-01-02,100,5.0,abc,120,\n" + // line 6: price invalid, recalculated
+            "2026-01-03,200,5.0,600,-1,\n" + // line 7: negative price per litre
+            costCols + "Oil,2026-01-10,xyz,2,,900,soon,0,0,0\n" // line 10
+        val r = FuelioCsv.parse(text)
+        val f = r.vehicles[0].fillUps
+        assertThat(f).hasSize(2)
+        assertThat(f[0].totalCost).isEqualTo(600.0.let { 120.0 * 5.0 })
+        assertThat(f[1].totalCost).isEqualTo(600.0)
+        assertThat(f[1].pricePerLitre).isEqualTo(120.0)
+        val c = r.vehicles[0].costs.single()
+        assertThat(c.odometerKm).isNull()
+        assertThat(c.repeatEveryMonths).isNull()
+        assertThat(r.warnings).containsAtLeast(
+            "Ignored invalid Price (optional) value \"abc\" on line 6",
+            "Ignored invalid VolumePrice value \"-1\" on line 7",
+            "Ignored invalid Odo value \"xyz\" on line 10",
+            "Ignored invalid RepeatMonths value \"soon\" on line 10",
+        )
+    }
+
+    @Test fun repeatedSectionIsSkippedWithWarning() {
+        val text = vehicleBlock + "\"## Vehicle\"\nName\nOther\n"
+        val r = FuelioCsv.parse(text)
+        assertThat(r.vehicles[0].vehicle.name).isEqualTo("Bike")
+        assertThat(r.warnings).hasSize(1)
+        assertThat(r.warnings[0]).contains("repeated section \"Vehicle\"")
+    }
+
+    @Test fun lineBeforeAnySectionWarns() {
+        val r = FuelioCsv.parse("stray,line\n" + vehicleBlock)
+        assertThat(r.warnings).hasSize(1)
+        assertThat(r.warnings[0]).contains("line 1")
+        assertThat(r.vehicles).hasSize(1)
+    }
+
+    @Test fun litresAtOrBelowZeroSkipsRow() {
+        val text = vehicleBlock + logHeader + logCols + "2026-01-02,100,0,600,120,\n2026-01-03,200,5,600,120,\n"
+        val r = FuelioCsv.parse(text)
+        assertThat(r.vehicles[0].fillUps.map { it.odometerKm }).containsExactly(200.0)
+        assertThat(r.warnings).hasSize(1)
+        assertThat(r.warnings[0]).contains("line 6")
+    }
+
+    @Test fun vehicleSectionWithSeveralRows() {
+        val text = "\"## Vehicle\"\nName,Tank1Capacity\nFirst,9\nSecond,8\n"
+        val r = FuelioCsv.parse(text)
+        assertThat(r.vehicles.single().vehicle.name).isEqualTo("First")
+        assertThat(r.warnings).hasSize(1)
+        assertThat(r.warnings[0]).contains("2 rows")
+    }
+
+    @Test fun sectionWithNoHeaderRow() {
+        val r = FuelioCsv.parse(vehicleBlock + "\"## Log\"\n")
+        assertThat(r.vehicles.single().fillUps).isEmpty()
+        assertThat(r.warnings).containsExactly("Section \"Log\" at line 4 has no header row")
+    }
+
+    @Test fun duplicateNormalisedHeadersWarn() {
+        val text = vehicleBlock + logHeader + "Data,Odo (km),Fuel (litres),Price,Price (optional)\n2026-01-02,100,5,600,700\n"
+        val r = FuelioCsv.parse(text)
+        assertThat(r.warnings).containsExactly("Duplicate column \"Price (optional)\" in Log ignored")
+        assertThat(r.vehicles[0].fillUps.single().totalCost).isEqualTo(600.0)
+    }
 }
+
