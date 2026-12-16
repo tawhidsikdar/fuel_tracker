@@ -45,6 +45,9 @@ data class HomeUi(
     val drivenSinceRefuel: Double? = null,
     val alertKm: Double = 500.0,
     val alertFired: Boolean = false,
+    val refuelAlertOn: Boolean = true,
+    /** Estimated fuel left as a fraction of the tank, or null when unknown. */
+    val fuelFraction: Double? = null,
     val trackingStatus: TrackingStatus = TrackingStatus.ESTIMATE_OFF,
     val rangeKm: Double? = null,
     val mileage: Double? = null,
@@ -105,14 +108,14 @@ class HomeViewModel(
         val mileage = Mileage.average(r.fillUps)
         val driven = odo?.let { OdometerEstimator.drivenSinceRefuel(it, r.fillUps) }
         val latest = r.fillUps.maxWithOrNull(compareBy<FillUp> { it.odometerKm }.thenBy { it.time })
-        val alertFired = latest != null &&
+        val alertFired = p.refuelAlertOn && latest != null &&
             (p.refuelAlertSentForFillUpId == latest.id || (driven != null && driven >= p.refuelAlertKm))
         val tracking = when {
             !p.trackingEnabled -> TrackingStatus.ESTIMATE_OFF
             permissions.trackingPermissionsGranted() -> TrackingStatus.ON
             else -> TrackingStatus.NO_PERMISSION
         }
-        val range = odo?.let { FuelLevel.estimate(vehicle.tankCapacityL, r.fillUps, it, mileage)?.rangeKm }
+        val fuelLeft = odo?.let { FuelLevel.estimate(vehicle.tankCapacityL, r.fillUps, it, mileage) }
         val oil = r.reminders.filter { it.kind == ReminderKind.OIL_CHANGE }.minByOrNull { it.id }
         val service = r.reminders.filter { it.kind == ReminderKind.SERVICE }.minByOrNull { it.id }
         fun status(rem: Reminder?) = rem?.let { ReminderStatus.of(it, odo, today, estimate?.avgDailyKm) }
@@ -123,7 +126,9 @@ class HomeViewModel(
             alertKm = p.refuelAlertKm,
             alertFired = alertFired,
             trackingStatus = tracking,
-            rangeKm = range,
+            refuelAlertOn = p.refuelAlertOn,
+            fuelFraction = fuelLeft?.fraction,
+            rangeKm = fuelLeft?.rangeKm,
             mileage = mileage,
             costPerKm = Spending.costPerKm(r.fillUps, r.costs, vehicle.startOdometerKm),
             spentMonth = Spending.between(r.fillUps, r.costs, today.withDayOfMonth(1), today),

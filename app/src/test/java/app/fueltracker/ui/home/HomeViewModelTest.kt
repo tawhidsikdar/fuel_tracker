@@ -191,4 +191,22 @@ class HomeViewModelTest {
         assertThat(ui.odometerKm).isWithin(0.001).of(18192.0)
         assertThat(loaded.vehicleId).isNotEqualTo(other)
     }
+
+    @Test
+    fun alertOffNeverFiresEvenWhenDrivenPastIntervalOrAlreadySent(): Unit = runBlocking {
+        val loaded = mockupSetUp()
+        prefs.setRefuelAlertKm(300.0)
+        prefs.setRefuelAlertSentForFillUpId(loaded.fillUpIds[3])
+        prefs.setRefuelAlertOn(false)
+        val ui = newVm().await { !it.refuelAlertOn && it.drivenSinceRefuel != null }
+        assertThat(ui.drivenSinceRefuel).isWithin(0.001).of(312.0)
+        assertThat(ui.alertFired).isFalse()
+    }
+
+    @Test
+    fun fuelFractionIsExposedForTheRing(): Unit = runBlocking {
+        mockupSetUp()
+        val ui = newVm().await { it.fuelFraction != null }
+        assertThat(ui.fuelFraction).isWithin(0.01).of(0.301)
+    }
 }

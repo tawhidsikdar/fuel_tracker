@@ -105,7 +105,7 @@ fun HomeContent(
                 }
             }
             Column(Modifier.weight(1f).verticalScroll(rememberScrollState())) {
-                if (ui.alertFired && ui.drivenSinceRefuel != null) RefuelBanner(ui, unit)
+                if (ui.refuelAlertOn && ui.alertFired && ui.drivenSinceRefuel != null) RefuelBanner(ui, unit)
                 Gauge(ui, unit)
                 Tiles(ui, onOpenStats, onOpenReminder)
                 Spacer(Modifier.height(96.dp)) // clear of the floating button
@@ -142,8 +142,14 @@ private fun RefuelBanner(ui: HomeUi, unit: String) {
 @Composable
 private fun Gauge(ui: HomeUi, unit: String) {
     val driven = ui.drivenSinceRefuel
-    val progress = if (driven == null || ui.alertKm <= 0.0) 0f else (driven / ui.alertKm).toFloat()
+    // With the alert off the ring shows fuel used instead; with no fuel estimate it is just the track.
+    val progress = when {
+        !ui.refuelAlertOn -> ui.fuelFraction?.let { (1.0 - it).toFloat() } ?: 0f
+        driven == null || ui.alertKm <= 0.0 -> 0f
+        else -> (driven / ui.alertKm).toFloat()
+    }
     val toAlert = when {
+        !ui.refuelAlertOn -> null
         driven == null -> "Log a fill-up to begin"
         ui.alertFired -> "Refuel alert sent"
         else -> "${Format.distance(maxOf(0.0, ui.alertKm - driven), ui.distanceUnit)} $unit to refuel alert"
@@ -156,7 +162,9 @@ private fun Gauge(ui: HomeUi, unit: String) {
                     style = MaterialTheme.typography.displayLarge.copy(fontSize = 46.sp, lineHeight = 46.sp),
                 )
                 Text("$unit since refuelled", fontSize = 13.sp, color = MaterialTheme.colorScheme.onSurfaceVariant, modifier = Modifier.padding(top = 4.dp))
-                Text(toAlert, fontSize = 13.sp, fontWeight = FontWeight.SemiBold, textAlign = TextAlign.Center, modifier = Modifier.padding(top = 8.dp))
+                if (toAlert != null) {
+                    Text(toAlert, fontSize = 13.sp, fontWeight = FontWeight.SemiBold, textAlign = TextAlign.Center, modifier = Modifier.padding(top = 8.dp))
+                }
             }
         }
         StatusLine(ui, unit)

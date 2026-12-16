@@ -86,6 +86,17 @@ class HomeScreenTest {
     }
 
     @Test
+    fun alertOffHidesBannerAndCountdownButKeepsNumberAndStatus() {
+        show(mockupUi.copy(refuelAlertOn = false, alertFired = false, drivenSinceRefuel = 612.0))
+        rule.onNodeWithText("612").assertIsDisplayed()
+        rule.onNodeWithText("GPS tracking on · about 199 km of fuel left").assertIsDisplayed()
+        rule.onNodeWithTag("refuel-banner").assertDoesNotExist()
+        rule.onNodeWithText("Refuel alert sent").assertDoesNotExist()
+        rule.onNodeWithText("0 km to refuel alert").assertDoesNotExist()
+        rule.onNodeWithText("km to refuel alert", substring = true).assertDoesNotExist()
+    }
+
+    @Test
     fun tappingTilesAndButtonNavigates() {
         var stats = 0
         val reminders = mutableListOf<Long>()
