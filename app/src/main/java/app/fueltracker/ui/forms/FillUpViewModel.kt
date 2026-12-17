@@ -55,7 +55,7 @@ data class FillUpFormState(
 /** [editId] null means a new fill-up. Call [load] once before use. */
 class FillUpViewModel(
     private val repo: Repository,
-    private val prefs: Prefs,
+    @Suppress("unused") private val prefs: Prefs,
     private val vehicleId: Long,
     private val editId: Long?,
 ) : ViewModel() {
@@ -185,9 +185,6 @@ class FillUpViewModel(
                 note = s.note.trim().ifEmpty { null },
             ),
         )
-        // A new fill-up starts a fresh tank: both low-fuel and refuel alerts may fire again.
-        prefs.setFuelLowSent(false)
-        prefs.setRefuelAlertSentForFillUpId(null)
         finished = true
         return FillUpSaveResult.Saved
     }

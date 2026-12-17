@@ -5,6 +5,8 @@ import androidx.lifecycle.ViewModelProvider.AndroidViewModelFactory.Companion.AP
 import androidx.lifecycle.viewmodel.initializer
 import androidx.lifecycle.viewmodel.viewModelFactory
 import app.fueltracker.FuelTrackerApp
+import app.fueltracker.core.calc.DueState
+import app.fueltracker.core.calc.ReminderStatus
 import app.fueltracker.core.model.Reminder
 import app.fueltracker.core.model.ReminderKind
 import app.fueltracker.data.Odometer
@@ -123,11 +125,31 @@ class ReminderEditViewModel(
             name = name, intervalKm = km, intervalMonths = months, lastDoneOdometerKm = lastOdo, lastDoneDate = s.lastDate,
             soonKm = soonKm, soonDays = soonDays,
         )
-        // Changed limits or last-done values reset what was already announced; a rename alone does not.
-        val limitsChanged = edited.copy(name = base.name) != base
-        repo.saveReminder(if (limitsChanged) edited.copy(notifiedSoon = false, notifiedDue = false) else edited)
+        repo.saveReminder(edited.withFlagsReset(base))
         finished = true
         return ReminderSaveResult.Saved
+    }
+
+    /**
+     * A changed last-done value starts a new cycle: both flags clear. Other changed values (interval, thresholds)
+     * re-evaluate the state: OK clears both flags, SOON keeps "soon" and clears "due", DUE keeps both.
+     * A rename alone changes nothing.
+     */
+    private suspend fun Reminder.withFlagsReset(old: Reminder): Reminder {
+        if (editing == null) return this
+        if (lastDoneOdometerKm != old.lastDoneOdometerKm || lastDoneDate != old.lastDoneDate) {
+            return copy(notifiedSoon = false, notifiedDue = false)
+        }
+        if (copy(name = old.name) == old) return this
+        val estimate = Odometer.estimate(
+            repo.fillUps(vehicleId).first(), repo.costs(vehicleId).first(), repo.rides(vehicleId).first(),
+            repo.trackingPeriods().first(), clock,
+        )
+        return when (ReminderStatus.of(this, estimate?.km, LocalDate.now(clock), estimate?.avgDailyKm).state) {
+            DueState.OK -> copy(notifiedSoon = false, notifiedDue = false)
+            DueState.SOON -> copy(notifiedDue = false)
+            DueState.DUE -> this
+        }
     }
 
     /** Last done becomes the current estimated odometer (rounded) and today; alerts and snooze clear. */

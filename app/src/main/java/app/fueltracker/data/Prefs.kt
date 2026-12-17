@@ -30,7 +30,7 @@ data class PrefsData(
     val fuelLowOn: Boolean = false,
     val fuelLowFraction: Double = 0.15,
     val refuelAlertSentForFillUpId: Long? = null,
-    val fuelLowSent: Boolean = false,
+    val fuelLowSentForFillUpId: Long? = null,
     val units: EconomyUnit = EconomyUnit.KM_L,
     val distanceUnit: DistanceUnit = DistanceUnit.KM,
     val volumeUnit: VolumeUnit = VolumeUnit.L,
@@ -54,7 +54,7 @@ class Prefs(context: Context, fileName: String = "settings") {
         val fuelLowOn = booleanPreferencesKey("fuelLowOn")
         val fuelLowFraction = doublePreferencesKey("fuelLowFraction")
         val refuelAlertSentForFillUpId = longPreferencesKey("refuelAlertSentForFillUpId")
-        val fuelLowSent = booleanPreferencesKey("fuelLowSent")
+        val fuelLowSentForFillUpId = longPreferencesKey("fuelLowSentForFillUpId")
         val units = stringPreferencesKey("units")
         val distanceUnit = stringPreferencesKey("distanceUnit")
         val volumeUnit = stringPreferencesKey("volumeUnit")
@@ -76,7 +76,7 @@ class Prefs(context: Context, fileName: String = "settings") {
             fuelLowOn = p[K.fuelLowOn] ?: d.fuelLowOn,
             fuelLowFraction = p[K.fuelLowFraction] ?: d.fuelLowFraction,
             refuelAlertSentForFillUpId = p[K.refuelAlertSentForFillUpId],
-            fuelLowSent = p[K.fuelLowSent] ?: d.fuelLowSent,
+            fuelLowSentForFillUpId = p[K.fuelLowSentForFillUpId],
             units = p.enumOr(K.units, d.units),
             distanceUnit = p.enumOr(K.distanceUnit, d.distanceUnit),
             volumeUnit = p.enumOr(K.volumeUnit, d.volumeUnit),
@@ -97,7 +97,7 @@ class Prefs(context: Context, fileName: String = "settings") {
     suspend fun setFuelLowOn(v: Boolean) = set(K.fuelLowOn, v)
     suspend fun setFuelLowFraction(v: Double) = set(K.fuelLowFraction, v)
     suspend fun setRefuelAlertSentForFillUpId(v: Long?) = set(K.refuelAlertSentForFillUpId, v)
-    suspend fun setFuelLowSent(v: Boolean) = set(K.fuelLowSent, v)
+    suspend fun setFuelLowSentForFillUpId(v: Long?) = set(K.fuelLowSentForFillUpId, v)
     suspend fun setUnits(v: EconomyUnit) = set(K.units, v.name)
     suspend fun setDistanceUnit(v: DistanceUnit) = set(K.distanceUnit, v.name)
     suspend fun setVolumeUnit(v: VolumeUnit) = set(K.volumeUnit, v.name)
@@ -123,7 +123,7 @@ class Prefs(context: Context, fileName: String = "settings") {
             put(K.fuelLowOn) { it.toBooleanStrictOrNull() }
             put(K.fuelLowFraction) { it.toDoubleOrNull() }
             put(K.refuelAlertSentForFillUpId) { it.toLongOrNull() }
-            put(K.fuelLowSent) { it.toBooleanStrictOrNull() }
+            put(K.fuelLowSentForFillUpId) { it.toLongOrNull() }
             put(K.units) { s -> EconomyUnit.entries.firstOrNull { it.name == s }?.name }
             put(K.distanceUnit) { s -> DistanceUnit.entries.firstOrNull { it.name == s }?.name }
             put(K.volumeUnit) { s -> VolumeUnit.entries.firstOrNull { it.name == s }?.name }

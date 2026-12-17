@@ -13,12 +13,22 @@ import app.fueltracker.data.Odometer
 import app.fueltracker.data.Prefs
 import app.fueltracker.data.Repository
 import kotlinx.coroutines.flow.first
+import kotlinx.coroutines.sync.Mutex
+import kotlinx.coroutines.sync.withLock
 import java.time.Clock
 import java.time.LocalDate
 
-/** The daily background check; also called by the tracking service. Safe to run any number of times. */
+/**
+ * The daily background check; also called by the tracking service. Safe to run any number of times, and
+ * overlapping calls (worker and service) are serialised by a process-wide lock, so nothing is created or sent twice.
+ */
 object Checks {
-    suspend fun runAll(repo: Repository, prefs: Prefs, notifier: Notifier, clock: Clock = Clock.systemDefaultZone()) {
+    private val lock = Mutex()
+
+    suspend fun runAll(repo: Repository, prefs: Prefs, notifier: Notifier, clock: Clock = Clock.systemDefaultZone()) =
+        lock.withLock { run(repo, prefs, notifier, clock) }
+
+    private suspend fun run(repo: Repository, prefs: Prefs, notifier: Notifier, clock: Clock) {
         val vehicles = repo.vehicles().first()
         val today = LocalDate.now(clock)
 
@@ -50,15 +60,15 @@ object Checks {
         val driven = OdometerEstimator.drivenSinceRefuel(estimate.km, fillUps)
         val latest = fillUps.maxWithOrNull(compareBy<FillUp> { it.odometerKm }.thenBy { it.time })
         if (p.refuelAlertOn && Alerts.shouldSendRefuel(driven, p.refuelAlertKm, latest?.id, p.refuelAlertSentForFillUpId)) {
-            notifier.refuel(driven!!)
+            notifier.refuel(p.refuelAlertKm)
             prefs.setRefuelAlertSentForFillUpId(latest!!.id)
         }
 
         if (p.fuelLowOn) {
             val left = FuelLevel.estimate(v.tankCapacityL, fillUps, estimate.km, Mileage.average(fillUps))
-            if (left != null && Alerts.shouldSendFuelLow(left.fraction, p.fuelLowFraction, p.fuelLowSent)) {
+            if (left != null && Alerts.shouldSendFuelLow(left.fraction, p.fuelLowFraction, latest != null && p.fuelLowSentForFillUpId == latest.id)) {
                 notifier.fuelLow(left.rangeKm)
-                prefs.setFuelLowSent(true)
+                prefs.setFuelLowSentForFillUpId(latest?.id)
             }
         }
     }

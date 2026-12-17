@@ -17,6 +17,7 @@ import app.fueltracker.core.model.Ride
 import app.fueltracker.core.model.TrackingPeriod
 import app.fueltracker.data.DistanceUnit
 import app.fueltracker.data.Odometer
+import app.fueltracker.data.activeVehicle
 import app.fueltracker.data.Prefs
 import app.fueltracker.data.Repository
 import app.fueltracker.ui.common.Format
@@ -30,7 +31,11 @@ import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.flow.stateIn
 import java.time.Clock
 import java.time.LocalDate
+import java.time.format.DateTimeFormatter
 import java.time.temporal.ChronoUnit
+import java.util.Locale
+
+private val SnoozeFormat = DateTimeFormatter.ofPattern("d MMM", Locale.US)
 
 data class ReminderRow(
     val reminder: Reminder,
@@ -49,10 +54,8 @@ class RemindersViewModel(
     private val clock: Clock,
 ) : ViewModel() {
 
-    private val vehicle = combine(prefs.data, repo.vehicles()) { p, vehicles ->
-        val active = vehicles.filter { !it.archived }
-        active.firstOrNull { it.id == p.selectedVehicleId } ?: active.firstOrNull()
-    }.distinctUntilChanged()
+    private val vehicle = combine(prefs.data, repo.vehicles()) { p, vehicles -> activeVehicle(vehicles, p.selectedVehicleId) }
+        .distinctUntilChanged()
 
     private class Records(
         val fillUps: List<FillUp>, val costs: List<Cost>, val reminders: List<Reminder>,
@@ -77,7 +80,9 @@ class RemindersViewModel(
         val today = LocalDate.now(clock)
         val rows = r.reminders.map {
             val s = ReminderStatus.of(it, estimate?.km, today, estimate?.avgDailyKm)
-            ReminderRow(it, s, used(it, s), text(s, unit), s.state != DueState.OK)
+            val snoozed = it.snoozedUntil?.takeIf { until -> today < until }
+            if (snoozed != null) ReminderRow(it, s, null, "Snoozed until ${snoozed.format(SnoozeFormat)}", false)
+            else ReminderRow(it, s, used(it, s), text(s, unit), s.state != DueState.OK)
         }
         return RemindersUi(rows, unit)
     }

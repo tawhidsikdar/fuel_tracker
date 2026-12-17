@@ -4,6 +4,7 @@ import android.content.Context
 import androidx.test.core.app.ApplicationProvider
 import app.fueltracker.core.calc.DueState
 import app.fueltracker.core.model.Cost
+import app.fueltracker.core.model.FillUp
 import app.fueltracker.core.model.ReminderKind
 import app.fueltracker.core.model.Vehicle
 import app.fueltracker.core.model.VehicleType
@@ -12,6 +13,9 @@ import app.fueltracker.data.Prefs
 import app.fueltracker.data.Repository
 import app.fueltracker.ui.home.HomeFixture
 import com.google.common.truth.Truth.assertThat
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.async
+import kotlinx.coroutines.awaitAll
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.runBlocking
 import org.junit.After
@@ -20,6 +24,7 @@ import org.junit.Test
 import org.junit.runner.RunWith
 import org.robolectric.RobolectricTestRunner
 import java.time.LocalDate
+import java.time.LocalDateTime
 import java.util.UUID
 
 @RunWith(RobolectricTestRunner::class)
@@ -64,7 +69,7 @@ class ChecksTest {
         prefs.setRefuelAlertKm(300.0)
         run(); run()
         assertThat(notifier.refuels).hasSize(1)
-        assertThat(notifier.refuels.single()).isWithin(0.5).of(312.0)
+        assertThat(notifier.refuels.single()).isEqualTo(300.0) // the configured km, not the driven km
         assertThat(prefs.data.first().refuelAlertSentForFillUpId).isEqualTo(lastFillUpId)
     }
 
@@ -95,7 +100,7 @@ class ChecksTest {
         run(); run()
         assertThat(notifier.fuelLows).hasSize(1)
         assertThat(notifier.fuelLows.single()).isGreaterThan(0.0)
-        assertThat(prefs.data.first().fuelLowSent).isTrue()
+        assertThat(prefs.data.first().fuelLowSentForFillUpId).isEqualTo(lastFillUpId)
     }
 
     @Test
@@ -143,5 +148,48 @@ class ChecksTest {
         repo.saveReminder(oil().copy(intervalKm = 800.0))
         run()
         assertThat(notifier.reminders.map { it.first.vehicleId }).containsExactly(vehicleId)
+    }
+
+    @Test
+    fun editingAnOldFillUpDoesNotRepeatAlerts(): Unit = runBlocking {
+        prefs.setRefuelAlertKm(300.0); prefs.setFuelLowOn(true); prefs.setFuelLowFraction(0.5)
+        run()
+        assertThat(notifier.refuels).hasSize(1)
+        assertThat(notifier.fuelLows).hasSize(1)
+        val old = repo.fillUps(vehicleId).first().first { it.id != lastFillUpId }
+        repo.saveFillUp(old.copy(note = "edited"))
+        run()
+        assertThat(notifier.refuels).hasSize(1)
+        assertThat(notifier.fuelLows).hasSize(1)
+    }
+
+    @Test
+    fun aNewFillUpRearmsTheAlerts(): Unit = runBlocking {
+        prefs.setRefuelAlertKm(0.0); prefs.setFuelLowOn(true); prefs.setFuelLowFraction(1.01)
+        run()
+        assertThat(notifier.refuels).hasSize(1)
+        assertThat(notifier.fuelLows).hasSize(1)
+        repo.saveFillUp(FillUp(0, vehicleId, LocalDateTime.of(2026, 12, 16, 10, 0), 18000.0, 5.0, 100.0, 500.0, true, false, null, null))
+        run()
+        assertThat(notifier.refuels).hasSize(2)
+        assertThat(notifier.fuelLows).hasSize(2)
+    }
+
+    @Test
+    fun concurrentRunsCreateOneCopyAndOneNotificationOfEachKind(): Unit = runBlocking {
+        val slow = object : Notifier by notifier {
+            override fun refuel(alertKm: Double) { Thread.sleep(300); notifier.refuel(alertKm) }
+        }
+        repo.saveCost(Cost(0, vehicleId, LocalDate.of(2026, 10, 16), 1, "Insurance", 40.0, null, null, 1, null))
+        prefs.setRefuelAlertKm(300.0); prefs.setFuelLowOn(true); prefs.setFuelLowFraction(0.5)
+        repo.saveReminder(oil().copy(intervalKm = 1000.0))
+        listOf(
+            async(Dispatchers.Default) { Checks.runAll(repo, prefs, slow, clock) },
+            async(Dispatchers.Default) { Checks.runAll(repo, prefs, slow, clock) },
+        ).awaitAll()
+        assertThat(repo.costs(vehicleId).first().count { it.repeatOriginId != null }).isEqualTo(2)
+        assertThat(notifier.refuels).hasSize(1)
+        assertThat(notifier.fuelLows).hasSize(1)
+        assertThat(notifier.reminders).hasSize(1)
     }
 }

@@ -105,4 +105,15 @@ class RemindersViewModelTest {
         val vm = RemindersViewModel(repo, prefs, HomeFixture.clock)
         assertThat(vm.ui.value).isNull()
     }
+
+    @Test
+    fun snoozedRowShowsTheSnoozeEndInsteadOfNegativeKm(): Unit = runBlocking {
+        load()
+        val oil = repo.reminders(vehicleId).first().first { it.kind == ReminderKind.OIL_CHANGE }
+        repo.saveReminder(oil.copy(intervalKm = 800.0, snoozedUntil = HomeFixture.today.plusDays(7))) // 80 km over
+        val row = ui(RemindersViewModel(repo, prefs, HomeFixture.clock)).rows.first { it.reminder.id == oil.id }
+        assertThat(row.text).isEqualTo("Snoozed until 23 Dec")
+        assertThat(row.warn).isFalse()
+        assertThat(row.used).isNull()
+    }
 }

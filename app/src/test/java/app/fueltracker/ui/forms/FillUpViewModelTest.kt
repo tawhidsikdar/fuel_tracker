@@ -139,15 +139,15 @@ class FillUpViewModelTest {
     }
 
     @Test
-    fun savingResetsAlertFlags(): Unit = runBlocking {
-        prefs.setFuelLowSent(true)
+    fun savingLeavesAlertStateAlone(): Unit = runBlocking {
+        prefs.setFuelLowSentForFillUpId(5)
         prefs.setRefuelAlertSentForFillUpId(5)
         val vm = newVm()
         vm.onOdometer("100"); vm.onLitres("2"); vm.onPrice("120")
         assertThat(vm.save()).isEqualTo(FillUpSaveResult.Saved)
         val p = prefs.data.first()
-        assertThat(p.fuelLowSent).isFalse()
-        assertThat(p.refuelAlertSentForFillUpId).isNull()
+        assertThat(p.fuelLowSentForFillUpId).isEqualTo(5L)
+        assertThat(p.refuelAlertSentForFillUpId).isEqualTo(5L)
     }
 
     @Test

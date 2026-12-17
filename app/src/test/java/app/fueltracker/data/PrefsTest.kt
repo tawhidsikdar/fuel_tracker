@@ -30,6 +30,7 @@ class PrefsTest {
         assertThat(d.selectedVehicleId).isNull()
         assertThat(d.trackedVehicleId).isNull()
         assertThat(d.refuelAlertSentForFillUpId).isNull()
+        assertThat(d.fuelLowSentForFillUpId).isNull()
     }
 
     @Test
@@ -37,7 +38,7 @@ class PrefsTest {
         val p = prefs()
         p.setSelectedVehicleId(3); p.setTrackedVehicleId(4); p.setTrackingEnabled(true)
         p.setRefuelAlertKm(400.0); p.setRefuelAlertOn(false); p.setFuelLowOn(true); p.setFuelLowFraction(0.2)
-        p.setRefuelAlertSentForFillUpId(9); p.setFuelLowSent(true)
+        p.setRefuelAlertSentForFillUpId(9); p.setFuelLowSentForFillUpId(11)
         p.setUnits(EconomyUnit.L_100KM); p.setDistanceUnit(DistanceUnit.MI); p.setVolumeUnit(VolumeUnit.GAL)
         p.setCurrency("GBP"); p.setOnboardingDone(true)
         val d = p.data.first()
@@ -49,7 +50,7 @@ class PrefsTest {
         assertThat(d.fuelLowOn).isTrue()
         assertThat(d.fuelLowFraction).isEqualTo(0.2)
         assertThat(d.refuelAlertSentForFillUpId).isEqualTo(9L)
-        assertThat(d.fuelLowSent).isTrue()
+        assertThat(d.fuelLowSentForFillUpId).isEqualTo(11L)
         assertThat(d.units).isEqualTo(EconomyUnit.L_100KM)
         assertThat(d.distanceUnit).isEqualTo(DistanceUnit.MI)
         assertThat(d.volumeUnit).isEqualTo(VolumeUnit.GAL)

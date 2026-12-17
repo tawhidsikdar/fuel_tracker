@@ -17,7 +17,7 @@ import app.fueltracker.core.model.Ride
 
 /** Everything the app tells the rider in the notification shade. */
 interface Notifier {
-    fun refuel(drivenKm: Double)
+    fun refuel(alertKm: Double)
     fun fuelLow(rangeKm: Double)
     fun reminder(r: Reminder, state: ReminderState)
     fun rideConfirm(ride: Ride)
@@ -51,8 +51,8 @@ class AndroidNotifier(private val context: Context) : Notifier {
         }
     }
 
-    override fun refuel(drivenKm: Double) =
-        post(NotificationIds.REFUEL, Channels.ALERTS, "Time to refuel", NotificationText.refuel(drivenKm))
+    override fun refuel(alertKm: Double) =
+        post(NotificationIds.REFUEL, Channels.ALERTS, "Time to refuel", NotificationText.refuel(alertKm))
 
     override fun fuelLow(rangeKm: Double) =
         post(NotificationIds.FUEL_LOW, Channels.ALERTS, "Fuel is low", NotificationText.fuelLow(rangeKm))

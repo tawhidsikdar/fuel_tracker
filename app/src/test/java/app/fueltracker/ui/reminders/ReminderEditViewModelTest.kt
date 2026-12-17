@@ -168,4 +168,64 @@ class ReminderEditViewModelTest {
         vm.markDoneNow(); vm.snooze()
         assertThat(repo.reminders(vehicleId).first().none { it.kind == ReminderKind.CUSTOM }).isTrue()
     }
+
+    @Test
+    fun editingOnlyASoonThresholdKeepsADueNotification(): Unit = runBlocking {
+        val oil = reminder(ReminderKind.OIL_CHANGE)
+        repo.saveReminder(oil.copy(intervalKm = 800.0, notifiedSoon = true, notifiedDue = true)) // 80 km over: DUE
+        val vm = newVm(oil.id)
+        vm.onSoonKm("400")
+        assertThat(vm.save()).isEqualTo(ReminderSaveResult.Saved)
+        val r = reminder(ReminderKind.OIL_CHANGE)
+        assertThat(r.notifiedSoon).isTrue()
+        assertThat(r.notifiedDue).isTrue()
+    }
+
+    @Test
+    fun editingAThresholdWhenSoonKeepsSoonAndClearsDue(): Unit = runBlocking {
+        val oil = reminder(ReminderKind.OIL_CHANGE)
+        repo.saveReminder(oil.copy(intervalKm = 1000.0, notifiedSoon = true, notifiedDue = true)) // 120 km left: SOON
+        val vm = newVm(oil.id)
+        vm.onSoonKm("400")
+        vm.save()
+        val r = reminder(ReminderKind.OIL_CHANGE)
+        assertThat(r.notifiedSoon).isTrue()
+        assertThat(r.notifiedDue).isFalse()
+    }
+
+    @Test
+    fun editingAThresholdWhenOkClearsBothFlags(): Unit = runBlocking {
+        val oil = reminder(ReminderKind.OIL_CHANGE)
+        repo.saveReminder(oil.copy(notifiedSoon = true, notifiedDue = true)) // 620 km left: OK
+        val vm = newVm(oil.id)
+        vm.onSoonKm("200")
+        vm.save()
+        val r = reminder(ReminderKind.OIL_CHANGE)
+        assertThat(r.notifiedSoon).isFalse()
+        assertThat(r.notifiedDue).isFalse()
+    }
+
+    @Test
+    fun changingLastDoneStartsANewCycleAndClearsBothFlags(): Unit = runBlocking {
+        val oil = reminder(ReminderKind.OIL_CHANGE)
+        repo.saveReminder(oil.copy(intervalKm = 800.0, notifiedSoon = true, notifiedDue = true)) // DUE
+        val vm = newVm(oil.id)
+        vm.onLastOdometer("17000") // still due
+        vm.save()
+        val r = reminder(ReminderKind.OIL_CHANGE)
+        assertThat(r.notifiedSoon).isFalse()
+        assertThat(r.notifiedDue).isFalse()
+    }
+
+    @Test
+    fun renamingKeepsFlags(): Unit = runBlocking {
+        val oil = reminder(ReminderKind.OIL_CHANGE)
+        repo.saveReminder(oil.copy(intervalKm = 800.0, notifiedSoon = true, notifiedDue = true))
+        val vm = newVm(oil.id)
+        vm.onName("Oil")
+        vm.save()
+        val r = reminder(ReminderKind.OIL_CHANGE)
+        assertThat(r.notifiedSoon).isTrue()
+        assertThat(r.notifiedDue).isTrue()
+    }
 }

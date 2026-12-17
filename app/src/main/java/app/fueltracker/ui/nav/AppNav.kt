@@ -29,6 +29,7 @@ import androidx.navigation.compose.composable
 import androidx.navigation.compose.currentBackStackEntryAsState
 import androidx.navigation.compose.rememberNavController
 import app.fueltracker.FuelTrackerApp
+import app.fueltracker.data.activeVehicle
 import app.fueltracker.ui.forms.CostForm
 import app.fueltracker.ui.forms.CostViewModel
 import app.fueltracker.ui.forms.FillUpForm
@@ -79,6 +80,7 @@ private val tabs = listOf(
 fun AppNav(nav: NavHostController = rememberNavController()) {
     val app = LocalContext.current.applicationContext as FuelTrackerApp
     val prefs by app.container.prefs.data.collectAsState(initial = null)
+    val vehicles by app.container.repository.vehicles().collectAsState(initial = emptyList())
     // Fixed by the first read: changing the start destination later would re-create the graph.
     var startRoute by remember { mutableStateOf<String?>(null) }
     val loaded = prefs ?: return // wait for the first read so the start route is right
@@ -171,7 +173,8 @@ fun AppNav(nav: NavHostController = rememberNavController()) {
             }
             composable(Routes.REMINDER, arguments = listOf(navArgument("id") { type = NavType.LongType })) { entry ->
                 val id = entry.arguments?.getLong("id") ?: NEW_ENTRY
-                val vehicleId = loaded.selectedVehicleId
+                // Same vehicle the Reminders list shows: the selected one, else the first active.
+                val vehicleId = activeVehicle(vehicles, loaded.selectedVehicleId)?.id
                 if (vehicleId == null) Placeholder("Reminder") else {
                     val vm: ReminderEditViewModel = viewModel(
                         key = "reminder-$vehicleId-$id",

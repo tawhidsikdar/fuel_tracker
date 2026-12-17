@@ -13,7 +13,7 @@ class RecordingNotifier : Notifier {
     val rideConfirms = mutableListOf<Ride>()
     var permissionLostCount = 0
 
-    override fun refuel(drivenKm: Double) { refuels += drivenKm }
+    override fun refuel(alertKm: Double) { refuels += alertKm }
     override fun fuelLow(rangeKm: Double) { fuelLows += rangeKm }
     override fun reminder(r: Reminder, state: ReminderState) { reminders += r to state.state }
     override fun rideConfirm(ride: Ride) { rideConfirms += ride }
