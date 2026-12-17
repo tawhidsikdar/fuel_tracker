@@ -10,7 +10,10 @@ import app.fueltracker.core.calc.ReminderStatus
 import app.fueltracker.core.model.Reminder
 import app.fueltracker.core.model.ReminderKind
 import app.fueltracker.data.Odometer
+import app.fueltracker.data.DistanceUnit
 import app.fueltracker.data.Prefs
+import app.fueltracker.ui.common.Format
+import app.fueltracker.ui.common.Units
 import app.fueltracker.data.Repository
 import app.fueltracker.ui.forms.toFieldText
 import app.fueltracker.ui.forms.toNumber
@@ -24,6 +27,9 @@ import kotlinx.coroutines.sync.withLock
 import java.time.Clock
 import java.time.LocalDate
 import kotlin.math.roundToLong
+
+/** A new reminder's "due soon" distance, as in [Reminder]'s default. */
+private const val DEFAULT_SOON_KM = 300.0
 
 enum class ReminderField { NAME, INTERVAL, LAST_ODOMETER, SOON_KM, SOON_DAYS }
 
@@ -47,12 +53,13 @@ data class ReminderEditState(
     val loaded: Boolean = false,
     val notFound: Boolean = false,
     val saving: Boolean = false,
+    val distanceLabel: String = "km",
 )
 
 /** [editId] null means a new custom reminder. Call [load] once before use. */
 class ReminderEditViewModel(
     private val repo: Repository,
-    @Suppress("unused") private val prefs: Prefs,
+    private val prefs: Prefs,
     private val clock: Clock,
     private val vehicleId: Long,
     private val editId: Long?,
@@ -63,10 +70,17 @@ class ReminderEditViewModel(
     private var editing: Reminder? = null
     private var finished = false
     private val loadLock = Mutex()
+    private var unit = DistanceUnit.KM
+    /** The distance texts as loaded; a field left unchanged keeps its stored km value exactly. */
+    private var loadedText: ReminderEditState? = null
 
     /** Applies stored values on the first call only; later calls (e.g. after rotation) change nothing. */
     suspend fun load() = loadLock.withLock {
         if (_state.value.loaded) return@withLock
+        unit = prefs.data.first().distanceUnit
+        _state.update {
+            it.copy(distanceLabel = Format.distanceLabel(unit), soonKm = Units.distanceField(DEFAULT_SOON_KM, unit))
+        }
         val existing = editId?.let { id -> repo.reminders(vehicleId).first().firstOrNull { it.id == id } }
         editing = existing
         if (editId != null && existing == null) {
@@ -77,16 +91,17 @@ class ReminderEditViewModel(
             if (existing == null) it.copy(loaded = true)
             else it.copy(
                 name = existing.name,
-                intervalKm = existing.intervalKm?.toFieldText().orEmpty(),
+                intervalKm = existing.intervalKm?.let { km -> Units.distanceField(km, unit) }.orEmpty(),
                 intervalMonths = existing.intervalMonths?.toString().orEmpty(),
-                lastOdometer = existing.lastDoneOdometerKm?.toFieldText().orEmpty(),
+                lastOdometer = existing.lastDoneOdometerKm?.let { km -> Units.distanceField(km, unit) }.orEmpty(),
                 lastDate = existing.lastDoneDate,
-                soonKm = existing.soonKm.toFieldText(),
+                soonKm = Units.distanceField(existing.soonKm, unit),
                 soonDays = existing.soonDays.toString(),
                 canDelete = existing.kind == ReminderKind.CUSTOM,
                 loaded = true,
             )
         }
+        loadedText = _state.value
     }
 
     fun onName(v: String) = _state.update { it.copy(name = v) }
@@ -111,14 +126,21 @@ class ReminderEditViewModel(
 
     private suspend fun doSave(s: ReminderEditState): ReminderSaveResult {
         val name = s.name.trim().ifEmpty { return ReminderSaveResult.Invalid(ReminderField.NAME) }
-        val km = if (s.intervalKm.isBlank()) null else s.intervalKm.toOdometer()?.takeIf { it > 0 }
+        val loaded = loadedText
+        val old = editing
+        fun km(text: String, loadedText: String?, stored: Double?, typed: Double?): Double? =
+            if (old != null && text == loadedText) stored else typed?.let { Units.toKm(it, unit) }
+        val typedKm = if (s.intervalKm.isBlank()) null else s.intervalKm.toOdometer()?.takeIf { it > 0 }
             ?: return ReminderSaveResult.Invalid(ReminderField.INTERVAL)
+        val km = km(s.intervalKm, loaded?.intervalKm, old?.intervalKm, typedKm)
         val months = if (s.intervalMonths.isBlank()) null else s.intervalMonths.trim().toIntOrNull()?.takeIf { it > 0 }
             ?: return ReminderSaveResult.Invalid(ReminderField.INTERVAL)
         if (km == null && months == null) return ReminderSaveResult.Invalid(ReminderField.INTERVAL)
-        val lastOdo = if (s.lastOdometer.isBlank()) null else s.lastOdometer.toOdometer()
+        val typedLast = if (s.lastOdometer.isBlank()) null else s.lastOdometer.toOdometer()
             ?: return ReminderSaveResult.Invalid(ReminderField.LAST_ODOMETER)
-        val soonKm = s.soonKm.toNumber() ?: return ReminderSaveResult.Invalid(ReminderField.SOON_KM)
+        val lastOdo = km(s.lastOdometer, loaded?.lastOdometer, old?.lastDoneOdometerKm, typedLast)
+        val typedSoon = s.soonKm.toNumber() ?: return ReminderSaveResult.Invalid(ReminderField.SOON_KM)
+        val soonKm = km(s.soonKm, loaded?.soonKm, old?.soonKm, typedSoon)!!
         val soonDays = s.soonDays.trim().toIntOrNull()?.takeIf { it >= 0 } ?: return ReminderSaveResult.Invalid(ReminderField.SOON_DAYS)
         val base = editing ?: Reminder(0, vehicleId, ReminderKind.CUSTOM, name, null, null, null, null)
         val edited = base.copy(

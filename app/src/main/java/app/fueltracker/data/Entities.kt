@@ -19,6 +19,7 @@ data class VehicleEntity(
     val tankCapacityL: Double,
     val startOdometerKm: Double?,
     val archived: Boolean,
+    val color: Int? = null,
 )
 
 @Entity(

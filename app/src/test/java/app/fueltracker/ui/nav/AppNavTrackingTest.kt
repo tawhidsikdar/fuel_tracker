@@ -24,10 +24,12 @@ class AppNavTrackingTest {
 
     @Test
     fun settingsLinksToDistanceTrackingAndRides() {
-        rule.waitUntil(5_000) { rule.onAllNodes(hasText("Import from Fuelio")).fetchSemanticsNodes().isNotEmpty() }
-        rule.onNodeWithText("Import from Fuelio").performClick() // opens the Settings placeholder for now
+        val app = androidx.test.core.app.ApplicationProvider.getApplicationContext<FuelTrackerApp>()
+        kotlinx.coroutines.runBlocking { app.container.prefs.setOnboardingDone(true) }
+        waitFor("screen-Home")
+        rule.onNode(androidx.compose.ui.test.hasContentDescription("Settings")).performClick()
         waitFor("screen-Settings")
-        rule.onNodeWithText("Distance tracking").performClick()
+        rule.onNodeWithText("Distance tracking").performScrollTo().performClick()
         waitFor("screen-TrackingSettings")
         rule.onNodeWithText("Track rides automatically").assertExists()
         rule.onNodeWithText("Location").assertExists()

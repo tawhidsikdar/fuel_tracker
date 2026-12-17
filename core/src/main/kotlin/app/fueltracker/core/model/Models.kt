@@ -22,6 +22,8 @@ data class Vehicle(
     val tankCapacityL: Double,
     val startOdometerKm: Double?,
     val archived: Boolean = false,
+    /** Optional ARGB colour shown next to the vehicle's name. */
+    val color: Int? = null,
 )
 
 @Serializable

@@ -46,13 +46,18 @@ import app.fueltracker.ui.stats.StatsScreen
 import app.fueltracker.ui.stats.StatsViewModel
 import app.fueltracker.ui.onboarding.OnboardingScreen
 import app.fueltracker.ui.onboarding.OnboardingViewModel
+import app.fueltracker.ui.common.Format
+import app.fueltracker.ui.settings.DataViewModel
+import app.fueltracker.ui.settings.ImportScreen
+import app.fueltracker.ui.settings.ImportViewModel
 import app.fueltracker.ui.settings.RidesScreen
+import app.fueltracker.ui.settings.SettingsScreen
+import app.fueltracker.ui.settings.SettingsViewModel
+import app.fueltracker.ui.settings.VehiclesScreen
+import app.fueltracker.ui.settings.VehiclesViewModel
 import app.fueltracker.ui.settings.RidesViewModel
 import app.fueltracker.ui.settings.TrackingSettingsScreen
 import app.fueltracker.ui.settings.TrackingSettingsViewModel
-import androidx.compose.foundation.layout.defaultMinSize
-import androidx.compose.material3.TextButton
-import androidx.compose.ui.unit.dp
 
 object Routes {
     const val HOME = "home"
@@ -62,6 +67,8 @@ object Routes {
     const val SETTINGS = "settings"
     const val TRACKING_SETTINGS = "settings/tracking"
     const val RIDES = "settings/rides"
+    const val IMPORT = "settings/import"
+    const val VEHICLES = "settings/vehicles"
     const val FILLUP = "fillup/{id}"
     const val COST = "cost/{id}"
     const val REMINDER = "reminder/{id}"
@@ -75,6 +82,9 @@ object Routes {
 }
 
 private const val NEW_ENTRY = Routes.NEW_ID
+
+/** Set on the onboarding entry by the import screen: the vehicle a Fuelio import created or filled. */
+private const val IMPORTED_VEHICLE = "importedVehicleId"
 
 private data class Tab(val route: String, val label: String, val icon: ImageVector)
 
@@ -122,10 +132,16 @@ fun AppNav(nav: NavHostController = rememberNavController()) {
         },
     ) { padding ->
         NavHost(nav, startDestination = start, modifier = Modifier.padding(padding)) {
-            composable(Routes.ONBOARDING) {
+            composable(Routes.ONBOARDING) { entry ->
                 val vm: OnboardingViewModel = viewModel(factory = OnboardingViewModel.Factory)
-                // The Fuelio import flow arrives in a later task; until then this opens Settings.
-                OnboardingScreen(vm, onImport = { nav.navigate(Routes.SETTINGS) })
+                // Back from a Fuelio import: carry on with the imported vehicle at the intervals step.
+                val imported by entry.savedStateHandle.getStateFlow<Long?>(IMPORTED_VEHICLE, null).collectAsState()
+                LaunchedEffect(imported) {
+                    val id = imported ?: return@LaunchedEffect
+                    vm.continueAfterImport(id)
+                    entry.savedStateHandle[IMPORTED_VEHICLE] = null
+                }
+                OnboardingScreen(vm, onImport = { nav.navigate(Routes.IMPORT) })
             }
             composable(Routes.HOME) {
                 val vm: HomeViewModel = viewModel(factory = HomeViewModel.Factory)
@@ -135,6 +151,7 @@ fun AppNav(nav: NavHostController = rememberNavController()) {
                     onOpenReminder = { nav.navigate(Routes.reminder(it)) },
                     onAddFillUp = { nav.navigate(Routes.fillUp(NEW_ENTRY)) },
                     onAddCost = { nav.navigate(Routes.cost(NEW_ENTRY)) },
+                    onOpenSettings = { nav.navigate(Routes.SETTINGS) { launchSingleTop = true } },
                 )
             }
             composable(Routes.LOG) {
@@ -158,12 +175,25 @@ fun AppNav(nav: NavHostController = rememberNavController()) {
                 )
             }
             composable(Routes.SETTINGS) {
-                // Until the real Settings screen exists, this placeholder links to Distance tracking.
-                Box(Modifier.fillMaxSize().testTag("screen-Settings"), contentAlignment = Alignment.Center) {
-                    TextButton(
-                        onClick = { nav.navigate(Routes.TRACKING_SETTINGS) },
-                        modifier = Modifier.defaultMinSize(minHeight = 48.dp),
-                    ) { Text("Distance tracking") }
+                val vm: SettingsViewModel = viewModel(factory = SettingsViewModel.Factory)
+                val data: DataViewModel = viewModel(factory = DataViewModel.Factory)
+                SettingsScreen(
+                    vm, data,
+                    onOpenVehicles = { nav.navigate(Routes.VEHICLES) },
+                    onOpenTracking = { nav.navigate(Routes.TRACKING_SETTINGS) },
+                    onOpenImport = { nav.navigate(Routes.IMPORT) },
+                )
+            }
+            composable(Routes.VEHICLES) {
+                val vm: VehiclesViewModel = viewModel(factory = VehiclesViewModel.Factory)
+                VehiclesScreen(vm)
+            }
+            composable(Routes.IMPORT) {
+                val vm: ImportViewModel = viewModel(factory = ImportViewModel.Factory)
+                ImportScreen(vm, Format.distanceLabel(loaded.distanceUnit)) { vehicleId ->
+                    val previous = nav.previousBackStackEntry
+                    if (previous?.destination?.route == Routes.ONBOARDING) previous.savedStateHandle[IMPORTED_VEHICLE] = vehicleId
+                    nav.popBackStack()
                 }
             }
             composable(Routes.TRACKING_SETTINGS) {

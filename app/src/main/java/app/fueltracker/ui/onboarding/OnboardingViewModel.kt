@@ -34,6 +34,8 @@ data class OnboardingState(
         get() = name.isNotBlank() && tankLitres.toNumber() != null && odometer.toNumber() != null
 }
 
+private fun Double.toPlainText(): String = java.math.BigDecimal.valueOf(this).stripTrailingZeros().toPlainString()
+
 private fun String.toNumber(): Double? = trim().replace(',', '.').toDoubleOrNull()?.takeIf { it.isFinite() && it >= 0 }
 
 class OnboardingViewModel(
@@ -52,14 +54,40 @@ class OnboardingViewModel(
     suspend fun saveVehicle(): Long {
         val s = _state.value
         val odometer = s.odometer.toNumber() ?: 0.0
+        val existing = s.vehicleId?.let { id -> repository.vehicles().first().firstOrNull { it.id == id } }
         val id = repository.saveVehicle(
-            Vehicle(s.vehicleId ?: 0L, s.name.trim(), s.type, s.tankLitres.toNumber() ?: 0.0, odometer),
+            (existing ?: Vehicle(0L, "", s.type, 0.0, null)).copy(
+                name = s.name.trim(), type = s.type, tankCapacityL = s.tankLitres.toNumber() ?: 0.0, startOdometerKm = odometer,
+            ),
         )
         repository.ensureBuiltInReminders(id)
         prefs.setSelectedVehicleId(id)
         prefs.setTrackedVehicleId(id)
         _state.update { it.copy(vehicleId = id) }
         return id
+    }
+
+    /**
+     * After a Fuelio import from the welcome screen: the imported vehicle becomes this onboarding's vehicle and the
+     * owner carries on at the intervals step, then the tracking step, as after adding a vehicle by hand.
+     */
+    suspend fun continueAfterImport(vehicleId: Long) {
+        val v = repository.vehicles().first().firstOrNull { it.id == vehicleId } ?: return
+        repository.ensureBuiltInReminders(v.id)
+        val reminders = repository.reminders(v.id).first().associateBy { it.kind }
+        val oil = reminders[ReminderKind.OIL_CHANGE]
+        val service = reminders[ReminderKind.SERVICE]
+        _state.update {
+            it.copy(
+                vehicleId = v.id, name = v.name, type = v.type,
+                tankLitres = v.tankCapacityL.toPlainText(), odometer = (v.startOdometerKm ?: 0.0).toPlainText(),
+                oilKm = oil?.intervalKm?.toPlainText() ?: it.oilKm,
+                oilMonths = oil?.intervalMonths?.toString() ?: it.oilMonths,
+                serviceKm = service?.intervalKm?.toPlainText() ?: it.serviceKm,
+                serviceMonths = service?.intervalMonths?.toString() ?: it.serviceMonths,
+                step = OnboardingStep.INTERVALS,
+            )
+        }
     }
 
     /** Writes the oil change and service intervals; empty fields mean no interval. */

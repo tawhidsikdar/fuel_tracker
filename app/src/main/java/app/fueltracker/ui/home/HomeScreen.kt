@@ -23,6 +23,8 @@ import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.foundation.rememberScrollState
+import androidx.compose.material3.Icon
+import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
@@ -45,6 +47,7 @@ import app.fueltracker.data.Prefs
 import app.fueltracker.data.Repository
 import app.fueltracker.ui.common.Format
 import app.fueltracker.ui.common.VehicleSwitcher
+import app.fueltracker.ui.nav.TabIcons
 import app.fueltracker.ui.theme.Accent
 import app.fueltracker.ui.theme.Ink
 import app.fueltracker.ui.theme.LocalFuelColors
@@ -65,6 +68,7 @@ fun HomeScreen(
     onOpenReminder: (Long) -> Unit,
     onAddFillUp: () -> Unit,
     onAddCost: () -> Unit,
+    onOpenSettings: () -> Unit = {},
 ) {
     val ui by vm.ui.collectAsState()
     HomeContent(
@@ -74,6 +78,7 @@ fun HomeScreen(
         onOpenReminder = onOpenReminder,
         onAddFillUp = onAddFillUp,
         onAddCost = onAddCost,
+        onOpenSettings = onOpenSettings,
     )
 }
 
@@ -86,22 +91,28 @@ fun HomeContent(
     onOpenReminder: (Long) -> Unit,
     onAddFillUp: () -> Unit,
     onAddCost: () -> Unit,
+    onOpenSettings: () -> Unit = {},
 ) {
     val unit = Format.distanceLabel(ui.distanceUnit)
     Box(Modifier.fillMaxSize().testTag("screen-Home")) {
         Column(Modifier.fillMaxSize()) {
             Row(
-                Modifier.fillMaxWidth().padding(start = 12.dp, end = 20.dp, top = 12.dp, bottom = 4.dp),
+                Modifier.fillMaxWidth().padding(start = 12.dp, end = 8.dp, top = 12.dp, bottom = 4.dp),
                 horizontalArrangement = Arrangement.SpaceBetween,
                 verticalAlignment = Alignment.CenterVertically,
             ) {
-                switcher()
-                Column(horizontalAlignment = Alignment.End) {
-                    Text("Odometer", fontSize = 12.sp, color = MaterialTheme.colorScheme.onSurfaceVariant)
-                    Text(
-                        ui.odometerKm?.let { "${Format.distance(it, ui.distanceUnit)} $unit" } ?: Format.DASH,
-                        style = MaterialTheme.typography.headlineLarge.copy(fontSize = 17.sp),
-                    )
+                Box(Modifier.weight(1f, fill = false)) { switcher() }
+                Row(verticalAlignment = Alignment.CenterVertically) {
+                    Column(horizontalAlignment = Alignment.End) {
+                        Text("Odometer", fontSize = 12.sp, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                        Text(
+                            ui.odometerKm?.let { "${Format.distance(it, ui.distanceUnit)} $unit" } ?: Format.DASH,
+                            style = MaterialTheme.typography.headlineLarge.copy(fontSize = 17.sp),
+                        )
+                    }
+                    IconButton(onClick = onOpenSettings, modifier = Modifier.padding(start = 4.dp).size(48.dp)) {
+                        Icon(TabIcons.Gear, contentDescription = "Settings")
+                    }
                 }
             }
             Column(Modifier.weight(1f).verticalScroll(rememberScrollState())) {
@@ -211,7 +222,7 @@ private fun Tiles(ui: HomeUi, onOpenStats: () -> Unit, onOpenReminder: (Long) ->
     Column(Modifier.padding(start = 20.dp, end = 20.dp, top = 18.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
         TileRow {
             Tile("Mileage", mileage, onOpenStats, Modifier.weight(1f).fillMaxHeight())
-            Tile("Cost per km", cost, onOpenStats, Modifier.weight(1f).fillMaxHeight())
+            Tile("Cost per $perUnit", cost, onOpenStats, Modifier.weight(1f).fillMaxHeight())
         }
         TileRow {
             Tile("Spent this month", month, onOpenStats, Modifier.weight(1f).fillMaxHeight())

@@ -1,5 +1,7 @@
 package app.fueltracker.ui.forms
 
+import app.fueltracker.data.VolumeUnit
+import app.fueltracker.data.DistanceUnit
 import android.content.Context
 import androidx.test.core.app.ApplicationProvider
 import app.fueltracker.core.model.FillUp
@@ -252,4 +254,49 @@ class FillUpViewModelTest {
         assertThat(vm.save()).isEqualTo(FillUpSaveResult.Ignored)
         assertThat(repo.fillUps(vehicleId).first()).isEmpty()
     }
+
+    @Test
+    fun milesAndGallonsAreConvertedToMetricAndBack(): Unit = runBlocking {
+        prefs.setDistanceUnit(DistanceUnit.MI)
+        prefs.setVolumeUnit(VolumeUnit.GAL)
+        val vm = newVm()
+        assertThat(vm.state.value.distanceLabel).isEqualTo("mi")
+        assertThat(vm.state.value.volumeLabel).isEqualTo("gal")
+        vm.onOdometer("100")
+        vm.onLitres("2")
+        vm.onPrice("10")
+        assertThat(vm.save()).isEqualTo(FillUpSaveResult.Saved)
+        val saved = repo.fillUps(vehicleId).first().single()
+        assertThat(saved.odometerKm).isWithin(0.001).of(160.934)
+        assertThat(saved.litres).isWithin(1e-6).of(7.570823568)
+        assertThat(saved.totalCost).isWithin(1e-9).of(20.0)
+        assertThat(saved.pricePerLitre).isWithin(1e-6).of(20.0 / 7.570823568)
+
+        val edit = newVm(saved.id).state.value
+        assertThat(edit.odometer).isEqualTo("100")
+        assertThat(edit.litres).isEqualTo("2")
+        assertThat(edit.price).isEqualTo("10")
+        assertThat(edit.total).isEqualTo("20")
+    }
+
+    @Test
+    fun unchangedEditKeepsStoredMetricValues(): Unit = runBlocking {
+        val id = repo.saveFillUp(fill(17880.0))
+        prefs.setDistanceUnit(DistanceUnit.MI)
+        prefs.setVolumeUnit(VolumeUnit.GAL)
+        val vm = newVm(id)
+        assertThat(vm.save(confirmed = true)).isEqualTo(FillUpSaveResult.Saved)
+        val saved = repo.fillUps(vehicleId).first().single()
+        assertThat(saved.odometerKm).isEqualTo(17880.0)
+        assertThat(saved.litres).isEqualTo(10.0)
+        assertThat(saved.pricePerLitre).isEqualTo(1.5)
+    }
+
+    @Test
+    fun odometerHintUsesMiles(): Unit = runBlocking {
+        repo.saveFillUp(fill(16093.44))
+        prefs.setDistanceUnit(DistanceUnit.MI)
+        assertThat(newVm().state.value.odometerHint).isEqualTo("Last: 10,000 mi")
+    }
+
 }

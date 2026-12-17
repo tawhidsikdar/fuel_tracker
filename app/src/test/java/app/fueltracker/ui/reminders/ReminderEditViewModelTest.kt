@@ -1,5 +1,6 @@
 package app.fueltracker.ui.reminders
 
+import app.fueltracker.data.DistanceUnit
 import android.content.Context
 import androidx.test.core.app.ApplicationProvider
 import app.fueltracker.core.model.Reminder
@@ -228,4 +229,26 @@ class ReminderEditViewModelTest {
         assertThat(r.notifiedSoon).isTrue()
         assertThat(r.notifiedDue).isTrue()
     }
+
+    @Test
+    fun distancesInMilesAreStoredInKmAndShownInMiles(): Unit = runBlocking {
+        prefs.setDistanceUnit(DistanceUnit.MI)
+        val vm = newVm(null)
+        assertThat(vm.state.value.distanceLabel).isEqualTo("mi")
+        assertThat(vm.state.value.soonKm).isEqualTo("186.41") // 300 km default
+        vm.onName("Chain")
+        vm.onIntervalKm("100")
+        vm.onLastOdometer("1000")
+        vm.onSoonKm("10")
+        assertThat(vm.save()).isEqualTo(ReminderSaveResult.Saved)
+        val saved = repo.reminders(vehicleId).first().single { it.name == "Chain" }
+        assertThat(saved.intervalKm!!).isWithin(0.001).of(160.934)
+        assertThat(saved.lastDoneOdometerKm!!).isWithin(0.001).of(1609.344)
+        assertThat(saved.soonKm).isWithin(0.001).of(16.093)
+        val again = newVm(saved.id).state.value
+        assertThat(again.intervalKm).isEqualTo("100")
+        assertThat(again.lastOdometer).isEqualTo("1000")
+        assertThat(again.soonKm).isEqualTo("10")
+    }
+
 }

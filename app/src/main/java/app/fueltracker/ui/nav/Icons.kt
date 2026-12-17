@@ -41,4 +41,17 @@ object TabIcons {
         lineTo(20f, 18f); lineTo(4f, 18f); close()
         moveTo(10f, 21f); lineTo(14f, 21f)
     }
+    val Gear = icon("Gear") {
+        // Hub, rim and eight teeth.
+        moveTo(15f, 12f); arcTo(3f, 3f, 0f, true, true, 9f, 12f); arcTo(3f, 3f, 0f, true, true, 15f, 12f)
+        moveTo(19f, 12f); arcTo(7f, 7f, 0f, true, true, 5f, 12f); arcTo(7f, 7f, 0f, true, true, 19f, 12f)
+        moveTo(19.00f, 12.00f); lineTo(21.50f, 12.00f)
+        moveTo(16.95f, 16.95f); lineTo(18.72f, 18.72f)
+        moveTo(12.00f, 19.00f); lineTo(12.00f, 21.50f)
+        moveTo(7.05f, 16.95f); lineTo(5.28f, 18.72f)
+        moveTo(5.00f, 12.00f); lineTo(2.50f, 12.00f)
+        moveTo(7.05f, 7.05f); lineTo(5.28f, 5.28f)
+        moveTo(12.00f, 5.00f); lineTo(12.00f, 2.50f)
+        moveTo(16.95f, 7.05f); lineTo(18.72f, 5.28f)
+    }
 }

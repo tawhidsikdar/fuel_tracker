@@ -10,6 +10,8 @@ import app.fueltracker.core.model.FillUp
 import app.fueltracker.data.DistanceUnit
 import app.fueltracker.data.Prefs
 import app.fueltracker.data.Repository
+import app.fueltracker.data.VolumeUnit
+import app.fueltracker.ui.common.Units
 import app.fueltracker.ui.common.Format
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
@@ -47,6 +49,8 @@ data class FillUpFormState(
     val saving: Boolean = false,
     /** Litres/price/total in the order the user edited them, oldest first. */
     val editOrder: List<FillUpField> = emptyList(),
+    val distanceLabel: String = "km",
+    val volumeLabel: String = "L",
 ) {
     val stationSuggestions: List<String>
         get() = knownStations.filter { it.contains(station.trim(), ignoreCase = true) && !it.equals(station.trim(), ignoreCase = true) }
@@ -55,7 +59,7 @@ data class FillUpFormState(
 /** [editId] null means a new fill-up. Call [load] once before use. */
 class FillUpViewModel(
     private val repo: Repository,
-    @Suppress("unused") private val prefs: Prefs,
+    private val prefs: Prefs,
     private val vehicleId: Long,
     private val editId: Long?,
 ) : ViewModel() {
@@ -63,12 +67,20 @@ class FillUpViewModel(
     val state: StateFlow<FillUpFormState> = _state
 
     private var editing: FillUp? = null
+    /** The field texts as loaded; a field left as it was keeps its stored metric value exactly. */
+    private var loadedText: FillUpFormState? = null
+    private var distanceUnit = DistanceUnit.KM
+    private var volumeUnit = VolumeUnit.L
     private var finished = false
     private val loadLock = Mutex()
 
     /** Applies stored values on the first call only; later calls (e.g. after rotation) change nothing. */
     suspend fun load() = loadLock.withLock {
         if (_state.value.loaded) return@withLock
+        val p = prefs.data.first()
+        distanceUnit = p.distanceUnit
+        volumeUnit = p.volumeUnit
+        val unit = Format.distanceLabel(distanceUnit)
         val all = repo.fillUps(vehicleId).first()
         val existing = editId?.let { id -> all.firstOrNull { it.id == id } }
         editing = existing
@@ -76,7 +88,9 @@ class FillUpViewModel(
         val last = others.maxOfOrNull { it.odometerKm }
         _state.update {
             it.copy(
-                odometerHint = last?.let { km -> "Last: ${Format.distance(km, DistanceUnit.KM)} km" } ?: "",
+                odometerHint = last?.let { km -> "Last: ${Format.distance(km, distanceUnit)} $unit" } ?: "",
+                distanceLabel = unit,
+                volumeLabel = Units.volumeLabel(volumeUnit),
                 knownStations = others.mapNotNull { f -> f.station?.trim()?.takeIf { s -> s.isNotEmpty() } }.distinct().sorted(),
             )
         }
@@ -84,9 +98,9 @@ class FillUpViewModel(
         if (existing != null) {
             _state.update {
                 it.copy(
-                    odometer = existing.odometerKm.toFieldText(),
-                    litres = existing.litres.toFieldText(),
-                    price = existing.pricePerLitre.toFieldText(),
+                    odometer = Units.distanceField(existing.odometerKm, distanceUnit),
+                    litres = Units.volumeField(existing.litres, volumeUnit),
+                    price = Units.priceField(existing.pricePerLitre, volumeUnit),
                     total = existing.totalCost.toFieldText(),
                     date = existing.time.toLocalDate(),
                     full = existing.isFull,
@@ -97,6 +111,7 @@ class FillUpViewModel(
             }
         }
         _state.update { it.copy(loaded = true) }
+        loadedText = _state.value
     }
 
     fun onOdometer(v: String) = _state.update { it.copy(odometer = v) }
@@ -158,15 +173,22 @@ class FillUpViewModel(
     }
 
     private suspend fun doSave(s: FillUpFormState, confirmed: Boolean): FillUpSaveResult {
-        val odometer = s.odometer.toOdometer() ?: return FillUpSaveResult.Invalid(FillUpField.ODOMETER)
+        val typedOdometer = s.odometer.toOdometer() ?: return FillUpSaveResult.Invalid(FillUpField.ODOMETER)
         val amounts = FillUpMath.complete(s.litres.toNumber(), s.price.toNumber(), s.total.toNumber())
             ?: return FillUpSaveResult.Invalid(FillUpField.LITRES)
+        val old = editing
+        val loaded = loadedText
+        val odometer = if (old != null && s.odometer == loaded?.odometer) old.odometerKm else Units.toKm(typedOdometer, distanceUnit)
+        val amountsUnchanged = old != null && loaded != null &&
+            s.litres == loaded.litres && s.price == loaded.price && s.total == loaded.total
+        val litres = if (amountsUnchanged) old!!.litres else Units.toLitres(amounts.litres, volumeUnit)
+        val pricePerLitre = if (amountsUnchanged) old!!.pricePerLitre else Units.toPricePerLitre(amounts.pricePerLitre, volumeUnit)
+        val total = if (amountsUnchanged) old!!.totalCost else amounts.total
         if (!confirmed) {
             val highest = repo.fillUps(vehicleId).first().filter { it.id != editing?.id }.maxOfOrNull { it.odometerKm }
             if (highest != null && odometer <= highest) {
-                return FillUpSaveResult.NeedsConfirm(
-                    "Odometer is lower than your last entry (${Format.distance(highest, DistanceUnit.KM)} km). Save anyway?",
-                )
+                val shown = "${Format.distance(highest, distanceUnit)} ${Format.distanceLabel(distanceUnit)}"
+                return FillUpSaveResult.NeedsConfirm("Odometer is lower than your last entry ($shown). Save anyway?")
             }
         }
         val time = editing?.time?.with(s.date) ?: LocalDateTime.of(s.date, java.time.LocalTime.now().withNano(0))
@@ -176,9 +198,9 @@ class FillUpViewModel(
                 vehicleId = vehicleId,
                 time = time,
                 odometerKm = odometer,
-                litres = amounts.litres,
-                pricePerLitre = amounts.pricePerLitre,
-                totalCost = amounts.total,
+                litres = litres,
+                pricePerLitre = pricePerLitre,
+                totalCost = total,
                 isFull = s.full,
                 missedPrevious = s.missedPrevious,
                 station = s.station.trim().ifEmpty { null },

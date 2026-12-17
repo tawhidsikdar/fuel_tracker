@@ -4,7 +4,10 @@ import androidx.compose.ui.test.assertIsDisplayed
 import androidx.compose.ui.test.junit4.createAndroidComposeRule
 import androidx.compose.ui.test.onAllNodesWithTag
 import androidx.compose.ui.test.onAllNodesWithText
+import androidx.compose.ui.test.onNodeWithContentDescription
 import androidx.compose.ui.test.onNodeWithTag
+import androidx.compose.ui.test.performClick
+import androidx.compose.ui.test.performScrollTo
 import androidx.compose.ui.test.onNodeWithText
 import androidx.test.core.app.ApplicationProvider
 import app.fueltracker.FuelTrackerApp
@@ -34,6 +37,29 @@ class AppNavTest {
         rule.waitUntil(5_000) { rule.onAllNodesWithTag("screen-Home").fetchSemanticsNodes().isNotEmpty() }
         rule.onNodeWithTag("screen-Home").assertIsDisplayed()
         rule.onNodeWithText("Reminders").assertIsDisplayed() // bottom tabs are shown
+    }
+
+    @Test
+    fun onboardingImportOpensImportScreen() {
+        rule.waitUntil(5_000) { rule.onAllNodesWithTextCount("Import from Fuelio") > 0 }
+        rule.onNodeWithText("Import from Fuelio").performClick()
+        rule.waitUntil(5_000) { rule.onAllNodesWithTag("screen-Import").fetchSemanticsNodes().isNotEmpty() }
+        rule.onNodeWithText("Choose Fuelio CSV files").assertIsDisplayed()
+    }
+
+    @Test
+    fun settingsShowsEverySection() {
+        val app = ApplicationProvider.getApplicationContext<FuelTrackerApp>()
+        runBlocking { app.container.prefs.setOnboardingDone(true) }
+        rule.waitUntil(5_000) { rule.onAllNodesWithTag("screen-Home").fetchSemanticsNodes().isNotEmpty() }
+        rule.onNodeWithContentDescription("Settings").performClick()
+        rule.waitUntil(5_000) { rule.onAllNodesWithTag("screen-Settings").fetchSemanticsNodes().isNotEmpty() }
+        listOf(
+            "Vehicles", "Units", "Currency", "Refuel alert", "Distance tracking", "Import from Fuelio", "Export CSV",
+            "Back up", "Restore", "About",
+        ).forEach { rule.onNodeWithText(it).performScrollTo().assertIsDisplayed() }
+        rule.onNodeWithText("Vehicles").performScrollTo().performClick()
+        rule.waitUntil(5_000) { rule.onAllNodesWithTag("screen-Vehicles").fetchSemanticsNodes().isNotEmpty() }
     }
 }
 

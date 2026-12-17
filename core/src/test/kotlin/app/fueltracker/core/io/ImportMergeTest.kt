@@ -124,6 +124,15 @@ class ImportMergeTest {
         assertThat(p.summary.warnings).containsExactly("w", "Cost \"Mystery\" on 2026-02-04 has unknown category 42").inOrder()
     }
 
+    @Test fun unknownCategoryReimportIsDuplicateOnceStoredAsOther() {
+        // The repository stores a cost with an unknown category under "Other"; importing again must match it.
+        val i = imported(costs = listOf(cost(4, 42, 10.0, title = "Mystery")))
+        val stored = plan(i).newCosts.map { it.copy(id = 1, categoryId = 7) }
+        val again = plan(i, ec = stored, ecat = listOf(CostCategory(7, "Other")))
+        assertThat(again.newCosts).isEmpty()
+        assertThat(again.summary.duplicatesSkipped).isEqualTo(1)
+    }
+
     @Test fun lastOilChangePicksLatestThenHigherOdometer() {
         val i = imported(
             costs = listOf(

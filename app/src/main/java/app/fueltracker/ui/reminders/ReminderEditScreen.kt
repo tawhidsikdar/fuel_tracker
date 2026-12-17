@@ -55,16 +55,16 @@ fun ReminderEditScreen(vm: ReminderEditViewModel, onDone: () -> Unit) {
             modifier = Modifier.fillMaxWidth().then(FormTarget).testTag("reminder-name"),
         )
         NumberField(
-            s.intervalKm, { invalid = null; vm.onIntervalKm(it) }, "Interval (km)", decimal = false, enabled = enabled,
+            s.intervalKm, { invalid = null; vm.onIntervalKm(it) }, "Interval (${s.distanceLabel})", decimal = s.distanceLabel != "km", enabled = enabled,
             isError = intervalError, modifier = Modifier.testTag("reminder-interval-km"),
         )
         NumberField(
             s.intervalMonths, { invalid = null; vm.onIntervalMonths(it) }, "Interval (months)", decimal = false, enabled = enabled,
             isError = intervalError, modifier = Modifier.testTag("reminder-interval-months"),
-            supportingText = if (intervalError) "Enter an interval in km or months" else null,
+            supportingText = if (intervalError) "Enter an interval in ${s.distanceLabel} or months" else null,
         )
         NumberField(
-            s.lastOdometer, { invalid = null; vm.onLastOdometer(it) }, "Last done at (km)", decimal = false, enabled = enabled,
+            s.lastOdometer, { invalid = null; vm.onLastOdometer(it) }, "Last done at (${s.distanceLabel})", decimal = s.distanceLabel != "km", enabled = enabled,
             isError = invalid == ReminderField.LAST_ODOMETER, modifier = Modifier.testTag("reminder-last-odometer"),
         )
         val lastDate = s.lastDate
@@ -80,7 +80,7 @@ fun ReminderEditScreen(vm: ReminderEditViewModel, onDone: () -> Unit) {
             }
         }
         NumberField(
-            s.soonKm, { invalid = null; vm.onSoonKm(it) }, "Due soon within (km)", decimal = false, enabled = enabled,
+            s.soonKm, { invalid = null; vm.onSoonKm(it) }, "Due soon within (${s.distanceLabel})", decimal = s.distanceLabel != "km", enabled = enabled,
             isError = invalid == ReminderField.SOON_KM, modifier = Modifier.testTag("reminder-soon-km"),
         )
         NumberField(

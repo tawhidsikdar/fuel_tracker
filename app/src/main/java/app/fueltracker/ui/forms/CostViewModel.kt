@@ -8,7 +8,10 @@ import app.fueltracker.FuelTrackerApp
 import app.fueltracker.core.model.Cost
 import app.fueltracker.core.model.CostCategory
 import app.fueltracker.core.model.ReminderKind
+import app.fueltracker.data.DistanceUnit
 import app.fueltracker.data.Prefs
+import app.fueltracker.ui.common.Format
+import app.fueltracker.ui.common.Units
 import app.fueltracker.data.Repository
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
@@ -42,12 +45,13 @@ data class CostFormState(
     val loaded: Boolean = false,
     val notFound: Boolean = false,
     val saving: Boolean = false,
+    val distanceLabel: String = "km",
 )
 
 /** [editId] null means a new cost. Call [load] once before use. */
 class CostViewModel(
     private val repo: Repository,
-    @Suppress("unused") private val prefs: Prefs,
+    private val prefs: Prefs,
     private val vehicleId: Long,
     private val editId: Long?,
 ) : ViewModel() {
@@ -58,10 +62,15 @@ class CostViewModel(
     private var lastSaved: Cost? = null
     private var finished = false
     private val loadLock = Mutex()
+    private var distanceUnit = DistanceUnit.KM
+    /** The odometer text as loaded; left unchanged, the stored km value is kept exactly. */
+    private var loadedOdometer: String? = null
 
     /** Applies stored values on the first call only; later calls (e.g. after rotation) change nothing. */
     suspend fun load() = loadLock.withLock {
         if (_state.value.loaded) return@withLock
+        distanceUnit = prefs.data.first().distanceUnit
+        _state.update { it.copy(distanceLabel = Format.distanceLabel(distanceUnit)) }
         val categories = repo.categories().first()
         val existing = editId?.let { id -> repo.costs(vehicleId).first().firstOrNull { it.id == id } }
         editing = existing
@@ -81,13 +90,14 @@ class CostViewModel(
                     title = existing.title.orEmpty(),
                     amount = existing.amount.toFieldText(),
                     date = existing.date,
-                    odometer = existing.odometerKm?.toFieldText().orEmpty(),
+                    odometer = existing.odometerKm?.let { km -> Units.distanceField(km, distanceUnit) }.orEmpty(),
                     repeatMonths = existing.repeatEveryMonths?.toString().orEmpty(),
                     note = existing.note.orEmpty(),
                 )
             }
         }
         _state.update { it.copy(loaded = true) }
+        loadedOdometer = _state.value.odometer
     }
 
     fun onTitle(v: String) = _state.update { it.copy(title = v) }
@@ -113,7 +123,9 @@ class CostViewModel(
     private suspend fun doSave(s: CostFormState): CostSaveResult {
         val amount = s.amount.toNumber()?.takeIf { it > 0 } ?: return CostSaveResult.Invalid(CostField.AMOUNT)
         val category = s.categories.firstOrNull { it.id == s.categoryId } ?: return CostSaveResult.Invalid(CostField.CATEGORY)
-        val odometer = if (s.odometer.isBlank()) null else s.odometer.toOdometer() ?: return CostSaveResult.Invalid(CostField.ODOMETER)
+        val typed = if (s.odometer.isBlank()) null else s.odometer.toOdometer() ?: return CostSaveResult.Invalid(CostField.ODOMETER)
+        val old = editing
+        val odometer = if (old != null && s.odometer == loadedOdometer) old.odometerKm else typed?.let { Units.toKm(it, distanceUnit) }
         val repeat = if (s.repeatMonths.isBlank()) null else s.repeatMonths.trim().toIntOrNull()?.takeIf { it > 0 }
             ?: return CostSaveResult.Invalid(CostField.REPEAT)
         val cost = Cost(

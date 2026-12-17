@@ -53,14 +53,14 @@ fun FillUpForm(vm: FillUpViewModel, onDone: () -> Unit) {
     ) {
         Text(if (s.isEdit) "Edit fill-up" else "Add fill-up", style = MaterialTheme.typography.headlineMedium)
         NumberField(
-            s.odometer, { invalid = null; vm.onOdometer(it) }, "Odometer (km)",
+            s.odometer, { invalid = null; vm.onOdometer(it) }, "Odometer (${s.distanceLabel})",
             decimal = false, enabled = enabled,
             isError = invalid == FillUpField.ODOMETER,
             supportingText = if (invalid == FillUpField.ODOMETER) "Enter the odometer reading" else s.odometerHint,
         )
         val amountsError = invalid == FillUpField.LITRES
-        NumberField(s.litres, { invalid = null; vm.onLitres(it) }, "Litres", isError = amountsError, enabled = enabled)
-        NumberField(s.price, { invalid = null; vm.onPrice(it) }, "Price per litre", enabled = enabled)
+        NumberField(s.litres, { invalid = null; vm.onLitres(it) }, if (s.volumeLabel == "L") "Litres" else "Gallons", isError = amountsError, enabled = enabled)
+        NumberField(s.price, { invalid = null; vm.onPrice(it) }, if (s.volumeLabel == "L") "Price per litre" else "Price per gallon", enabled = enabled)
         NumberField(
             s.total, { invalid = null; vm.onTotal(it) }, "Total cost", isError = amountsError, enabled = enabled,
             supportingText = if (amountsError) "Fill in any two of litres, price and total" else null,

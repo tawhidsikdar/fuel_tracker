@@ -2,7 +2,9 @@ package app.fueltracker.data
 
 import androidx.room.withTransaction
 import app.fueltracker.core.io.BackupData
+import app.fueltracker.core.io.ImportMerge
 import app.fueltracker.core.io.ImportPlan
+import app.fueltracker.core.io.OdometerOnDate
 import app.fueltracker.core.model.Cost
 import app.fueltracker.core.model.CostCategory
 import app.fueltracker.core.model.FillUp
@@ -96,11 +98,44 @@ class Repository(private val db: AppDatabase, private val prefs: Prefs) {
         defaults.forEach { (name, kind) -> db.categories().insert(CostCategory(0, name, false, kind).toEntity()) }
     }
 
-    suspend fun applyImport(plan: ImportPlan): Long = db.withTransaction {
-        val wanted = plan.vehicle.vehicle.name.trim().lowercase()
-        val existing = db.vehicles().getAll().firstOrNull { it.name.trim().lowercase() == wanted }
+    /** The non-archived vehicle an import of [name] goes into: same name, trimmed and case-insensitive. */
+    suspend fun activeVehicleNamed(name: String): Vehicle? {
+        val wanted = name.trim().lowercase()
+        return db.vehicles().getAll().firstOrNull { !it.archived && it.name.trim().lowercase() == wanted }?.toModel()
+    }
+
+    /**
+     * Saves [plan] into the active vehicle with the imported name, or a new vehicle. [startOdometerKm], when given,
+     * becomes the vehicle's starting odometer. [oilChange], when given, becomes the Oil change reminder's last-done
+     * odometer and date (a new cycle, so the sent-alert flags and snooze clear), unless the reminder already records
+     * a later oil change. Returns the vehicle id.
+     */
+    suspend fun applyImport(
+        plan: ImportPlan,
+        startOdometerKm: Double? = null,
+        oilChange: OdometerOnDate? = null,
+    ): Long = db.withTransaction {
+        val existing = activeVehicleNamed(plan.vehicle.vehicle.name)
         val vehicleId = existing?.id
-            ?: db.vehicles().insert(plan.vehicle.vehicle.copy(id = 0).toEntity()).also { ensureBuiltInReminders(it) }
+            ?: db.vehicles().insert(plan.vehicle.vehicle.copy(id = 0, archived = false).toEntity())
+        ensureBuiltInReminders(vehicleId)
+        if (startOdometerKm != null) {
+            val v = existing ?: db.vehicles().getAll().single { it.id == vehicleId }.toModel()
+            db.vehicles().update(v.copy(startOdometerKm = startOdometerKm).toEntity())
+        }
+        if (oilChange != null) {
+            val oil = db.reminders().getForVehicle(vehicleId).filter { it.kind == ReminderKind.OIL_CHANGE }.minByOrNull { it.id }
+            val newer = oil?.lastDoneOdometerKm?.let { it > oilChange.km } == true ||
+                oil?.lastDoneDate?.let { it > oilChange.date } == true
+            if (oil != null && !newer) {
+                db.reminders().update(
+                    oil.copy(
+                        lastDoneOdometerKm = oilChange.km, lastDoneDate = oilChange.date,
+                        notifiedSoon = false, notifiedDue = false, snoozedUntil = null,
+                    ),
+                )
+            }
+        }
 
         val inserted = HashMap<Long, Long>()
         for (c in plan.newCategories) {
@@ -108,8 +143,8 @@ class Repository(private val db: AppDatabase, private val prefs: Prefs) {
         }
         var otherId: Long? = null
         suspend fun other(): Long = otherId ?: (
-            db.categories().getAll().firstOrNull { it.name.trim().equals("Other", ignoreCase = true) }?.id
-                ?: db.categories().insert(CostCategory(0, "Other").toEntity())
+            db.categories().getAll().firstOrNull { it.name.trim().equals(ImportMerge.FALLBACK_CATEGORY, ignoreCase = true) }?.id
+                ?: db.categories().insert(CostCategory(0, ImportMerge.FALLBACK_CATEGORY).toEntity())
             ).also { otherId = it }
 
         db.fillUps().insertAll(plan.newFillUps.map { it.copy(id = 0, vehicleId = vehicleId).toEntity() })

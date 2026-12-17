@@ -1,5 +1,6 @@
 package app.fueltracker.ui.forms
 
+import app.fueltracker.data.DistanceUnit
 import android.content.Context
 import androidx.test.core.app.ApplicationProvider
 import app.fueltracker.core.model.FillUp
@@ -168,4 +169,18 @@ class CostViewModelTest {
         assertThat(missing.save()).isEqualTo(CostSaveResult.Ignored)
         assertThat(repo.costs(vehicleId).first()).hasSize(1)
     }
+
+    @Test
+    fun odometerInMilesIsStoredInKmAndShownInMiles(): Unit = runBlocking {
+        prefs.setDistanceUnit(DistanceUnit.MI)
+        val vm = newVm()
+        assertThat(vm.state.value.distanceLabel).isEqualTo("mi")
+        vm.onAmount("5")
+        vm.onOdometer("100")
+        assertThat(vm.save()).isInstanceOf(CostSaveResult.Saved::class.java)
+        val saved = repo.costs(vehicleId).first().single()
+        assertThat(saved.odometerKm!!).isWithin(0.001).of(160.934)
+        assertThat(newVm(saved.id).state.value.odometer).isEqualTo("100")
+    }
+
 }

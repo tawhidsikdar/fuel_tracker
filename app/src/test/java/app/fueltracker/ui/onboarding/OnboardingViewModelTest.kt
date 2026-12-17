@@ -92,4 +92,23 @@ class OnboardingViewModelTest {
         vm.finish(location = true, background = true, activity = true)
         assertThat(prefs.data.first().trackingEnabled).isTrue()
     }
+
+    @Test
+    fun continuingAfterImportLoadsVehicleAndGoesToIntervals(): Unit = runBlocking {
+        val id = repo.saveVehicle(app.fueltracker.core.model.Vehicle(0, "Pulsar", VehicleType.MOTORBIKE, 12.0, 2500.0, color = 7))
+        repo.ensureBuiltInReminders(id)
+        vm.continueAfterImport(id)
+        val s = vm.state.value
+        assertThat(s.step).isEqualTo(OnboardingStep.INTERVALS)
+        assertThat(s.vehicleId).isEqualTo(id)
+        assertThat(s.name).isEqualTo("Pulsar")
+        assertThat(s.tankLitres).isEqualTo("12")
+        assertThat(s.odometer).isEqualTo("2500")
+        // Saving the vehicle step again keeps what the import set.
+        vm.saveVehicle()
+        val v = repo.vehicles().first().single()
+        assertThat(v.startOdometerKm).isEqualTo(2500.0)
+        assertThat(v.color).isEqualTo(7)
+    }
+
 }

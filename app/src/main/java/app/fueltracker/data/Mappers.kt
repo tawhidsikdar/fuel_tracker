@@ -8,8 +8,8 @@ import app.fueltracker.core.model.Ride
 import app.fueltracker.core.model.TrackingPeriod
 import app.fueltracker.core.model.Vehicle
 
-fun Vehicle.toEntity() = VehicleEntity(id, name, type, tankCapacityL, startOdometerKm, archived)
-fun VehicleEntity.toModel() = Vehicle(id, name, type, tankCapacityL, startOdometerKm, archived)
+fun Vehicle.toEntity() = VehicleEntity(id, name, type, tankCapacityL, startOdometerKm, archived, color)
+fun VehicleEntity.toModel() = Vehicle(id, name, type, tankCapacityL, startOdometerKm, archived, color)
 
 fun FillUp.toEntity() =
     FillUpEntity(id, vehicleId, time, odometerKm, litres, pricePerLitre, totalCost, isFull, missedPrevious, station, note)

@@ -4,6 +4,7 @@ import androidx.compose.ui.semantics.getOrNull
 import androidx.compose.ui.test.assertIsDisplayed
 import androidx.compose.ui.test.junit4.createComposeRule
 import androidx.compose.ui.test.longClick
+import androidx.compose.ui.test.onNodeWithContentDescription
 import androidx.compose.ui.test.onNodeWithTag
 import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.performClick
@@ -132,6 +133,30 @@ class HomeScreenTest {
         assertThat(days.unit).isEqualTo("days to go")
         assertThat(days.note).isEqualTo("or in 900 km")
     }
+
+    @Test
+    fun costPerTileFollowsDistanceUnit() {
+        show(mockupUi.copy(distanceUnit = DistanceUnit.MI))
+        rule.onNodeWithText("Cost per mi").performScrollTo().assertIsDisplayed()
+    }
+
+    @Test
+    fun gearOpensSettingsWithLargeTarget() {
+        var opened = 0
+        rule.setContent {
+            FuelTrackerTheme(dark = false) {
+                HomeContent(mockupUi, { Text("My bike") }, {}, {}, {}, {}, onOpenSettings = { opened++ })
+            }
+        }
+        val node = rule.onNodeWithContentDescription("Settings")
+        node.assertIsDisplayed()
+        val size = node.fetchSemanticsNode().size
+        val density = rule.density.density
+        assertThat((size.width / density).toDouble()).isAtLeast(47.9)
+        assertThat((size.height / density).toDouble()).isAtLeast(47.9)
+        node.performClick()
+        assertThat(opened).isEqualTo(1)
+    }
 }
 
 private fun androidx.compose.ui.test.SemanticsNodeInteraction.assertTextContainsAll(vararg parts: String) {
@@ -139,4 +164,3 @@ private fun androidx.compose.ui.test.SemanticsNodeInteraction.assertTextContains
         ?.joinToString(" ") { it.text }.orEmpty()
     parts.forEach { assertThat(texts).contains(it) }
 }
-

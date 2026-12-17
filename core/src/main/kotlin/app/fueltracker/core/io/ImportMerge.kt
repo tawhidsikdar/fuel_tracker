@@ -32,6 +32,9 @@ object ImportMerge {
     private data class FillUpKey(val date: LocalDate, val odometerTenths: Long, val totalCents: Long)
     private data class CostKey(val date: LocalDate, val amountCents: Long, val category: String)
 
+    /** The category the repository files costs under when their own category is unknown. */
+    const val FALLBACK_CATEGORY = "Other"
+
     private fun normalise(name: String?): String = name?.trim()?.lowercase() ?: ""
 
     private fun key(f: FillUp) =
@@ -71,7 +74,10 @@ object ImportMerge {
         val newCosts = mutableListOf<Cost>()
         for (c in imported.costs) {
             val known = c.categoryId in knownSourceIds
-            if (seenCosts.add(key(c, imported.sourceCategoryIds[c.categoryId]))) {
+            // A cost with an unknown category is stored under "Other" (Repository.applyImport), so it is keyed
+            // that way too; otherwise importing the same file again would duplicate it.
+            val categoryName = imported.sourceCategoryIds[c.categoryId] ?: FALLBACK_CATEGORY.takeUnless { known }
+            if (seenCosts.add(key(c, categoryName))) {
                 newCosts += c
                 if (!known) {
                     categoryIdMap.putIfAbsent(c.categoryId, null)

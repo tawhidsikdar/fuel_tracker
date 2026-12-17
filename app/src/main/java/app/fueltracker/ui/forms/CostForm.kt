@@ -58,7 +58,7 @@ fun CostForm(vm: CostViewModel, onDone: () -> Unit) {
         )
         DateField(s.date, enabled, vm::onDate)
         NumberField(
-            s.odometer, { invalid = null; vm.onOdometer(it) }, "Odometer (km, optional)",
+            s.odometer, { invalid = null; vm.onOdometer(it) }, "Odometer (${s.distanceLabel}, optional)",
             decimal = false, enabled = enabled, isError = invalid == CostField.ODOMETER,
         )
         Column {

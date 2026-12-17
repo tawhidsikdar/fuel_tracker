@@ -6,6 +6,8 @@ import androidx.room.Room
 import androidx.room.RoomDatabase
 import androidx.room.TypeConverter
 import androidx.room.TypeConverters
+import androidx.room.migration.Migration
+import androidx.sqlite.db.SupportSQLiteDatabase
 import app.fueltracker.core.model.ReminderKind
 import app.fueltracker.core.model.VehicleType
 import java.time.Instant
@@ -36,7 +38,7 @@ class Converters {
         VehicleEntity::class, FillUpEntity::class, CostCategoryEntity::class, CostEntity::class,
         ReminderEntity::class, RideEntity::class, TrackingPeriodEntity::class,
     ],
-    version = 1,
+    version = 2,
     exportSchema = false,
 )
 @TypeConverters(Converters::class)
@@ -51,7 +53,16 @@ abstract class AppDatabase : RoomDatabase() {
 
     companion object {
         fun create(context: Context): AppDatabase =
-            Room.databaseBuilder(context.applicationContext, AppDatabase::class.java, "fueltracker.db").build()
+            Room.databaseBuilder(context.applicationContext, AppDatabase::class.java, "fueltracker.db")
+                .addMigrations(MIGRATION_1_2)
+                .build()
+
+        /** Adds the optional vehicle colour. */
+        val MIGRATION_1_2 = object : Migration(1, 2) {
+            override fun migrate(db: SupportSQLiteDatabase) {
+                db.execSQL("ALTER TABLE vehicle ADD COLUMN color INTEGER")
+            }
+        }
 
         fun inMemory(context: Context): AppDatabase =
             Room.inMemoryDatabaseBuilder(context, AppDatabase::class.java).allowMainThreadQueries().build()
