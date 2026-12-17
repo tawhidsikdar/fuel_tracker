@@ -35,6 +35,8 @@ import app.fueltracker.ui.forms.FillUpForm
 import app.fueltracker.ui.forms.FillUpViewModel
 import app.fueltracker.ui.home.HomeScreen
 import app.fueltracker.ui.home.HomeViewModel
+import app.fueltracker.ui.log.LogScreen
+import app.fueltracker.ui.log.LogViewModel
 import app.fueltracker.ui.onboarding.OnboardingScreen
 import app.fueltracker.ui.onboarding.OnboardingViewModel
 
@@ -118,7 +120,14 @@ fun AppNav(nav: NavHostController = rememberNavController()) {
                     onAddCost = { nav.navigate(Routes.cost(NEW_ENTRY)) },
                 )
             }
-            composable(Routes.LOG) { Placeholder("Log") }
+            composable(Routes.LOG) {
+                val vm: LogViewModel = viewModel(factory = LogViewModel.Factory)
+                LogScreen(
+                    vm, app.container.repository, app.container.prefs,
+                    onOpenFillUp = { nav.navigate(Routes.fillUp(it)) },
+                    onOpenCost = { nav.navigate(Routes.cost(it)) },
+                )
+            }
             composable(Routes.STATS) { Placeholder("Stats") }
             composable(Routes.REMINDERS) { Placeholder("Reminders") }
             composable(Routes.SETTINGS) { Placeholder("Settings") }

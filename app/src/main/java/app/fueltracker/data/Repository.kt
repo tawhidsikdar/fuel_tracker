@@ -34,6 +34,12 @@ class Repository(private val db: AppDatabase, private val prefs: Prefs) {
     suspend fun saveCost(c: Cost): Long =
         if (c.id == 0L) db.costs().insert(c.toEntity()) else { db.costs().update(c.toEntity()); c.id }
 
+    /** Re-inserts a deleted fill-up with its original id and every field (undo). */
+    suspend fun restoreFillUp(f: FillUp) { db.fillUps().insert(f.toEntity()) }
+
+    /** Re-inserts a deleted cost with its original id and every field (undo). */
+    suspend fun restoreCost(c: Cost) { db.costs().insert(c.toEntity()) }
+
     suspend fun saveCategory(c: CostCategory): Long =
         if (c.id == 0L) db.categories().insert(c.toEntity()) else { db.categories().update(c.toEntity()); c.id }
 
