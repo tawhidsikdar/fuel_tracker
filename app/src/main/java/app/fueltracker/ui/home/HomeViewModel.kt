@@ -18,6 +18,7 @@ import app.fueltracker.core.model.ReminderKind
 import app.fueltracker.core.model.Ride
 import app.fueltracker.core.model.TrackingPeriod
 import app.fueltracker.core.model.Vehicle
+import app.fueltracker.data.Odometer
 import app.fueltracker.data.PrefsData
 import app.fueltracker.ui.common.Format
 import kotlinx.coroutines.ExperimentalCoroutinesApi
@@ -102,8 +103,7 @@ class HomeViewModel(
     /** Everything is recomputed from the stored records on each emission; nothing is cached. */
     private fun build(vehicle: Vehicle, r: Records, p: PrefsData): HomeUi {
         val today = LocalDate.now(clock)
-        val readings = OdometerEstimator.readings(r.fillUps, r.costs, clock.zone)
-        val estimate = OdometerEstimator.estimate(readings, r.rides, r.periods, clock.instant(), clock.zone)
+        val estimate = Odometer.estimate(r.fillUps, r.costs, r.rides, r.periods, clock)
         val odo = estimate?.km
         val mileage = Mileage.average(r.fillUps)
         val driven = odo?.let { OdometerEstimator.drivenSinceRefuel(it, r.fillUps) }

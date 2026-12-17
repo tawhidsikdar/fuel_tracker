@@ -37,6 +37,10 @@ import app.fueltracker.ui.home.HomeScreen
 import app.fueltracker.ui.home.HomeViewModel
 import app.fueltracker.ui.log.LogScreen
 import app.fueltracker.ui.log.LogViewModel
+import app.fueltracker.ui.reminders.ReminderEditScreen
+import app.fueltracker.ui.reminders.ReminderEditViewModel
+import app.fueltracker.ui.reminders.RemindersScreen
+import app.fueltracker.ui.reminders.RemindersViewModel
 import app.fueltracker.ui.stats.StatsScreen
 import app.fueltracker.ui.stats.StatsViewModel
 import app.fueltracker.ui.onboarding.OnboardingScreen
@@ -57,7 +61,7 @@ object Routes {
     const val NEW_ID = 0L
     fun fillUp(id: Long = NEW_ID) = "fillup/$id"
     fun cost(id: Long = NEW_ID) = "cost/$id"
-    fun reminder(id: Long) = "reminder/$id"
+    fun reminder(id: Long = NEW_ID) = "reminder/$id"
 }
 
 private const val NEW_ENTRY = Routes.NEW_ID
@@ -134,7 +138,14 @@ fun AppNav(nav: NavHostController = rememberNavController()) {
                 val vm: StatsViewModel = viewModel(factory = StatsViewModel.Factory)
                 StatsScreen(vm, app.container.repository, app.container.prefs)
             }
-            composable(Routes.REMINDERS) { Placeholder("Reminders") }
+            composable(Routes.REMINDERS) {
+                val vm: RemindersViewModel = viewModel(factory = RemindersViewModel.Factory)
+                RemindersScreen(
+                    vm, app.container.repository, app.container.prefs,
+                    onOpen = { nav.navigate(Routes.reminder(it)) },
+                    onAdd = { nav.navigate(Routes.reminder(NEW_ENTRY)) },
+                )
+            }
             composable(Routes.SETTINGS) { Placeholder("Settings") }
             composable(Routes.FILLUP, arguments = listOf(navArgument("id") { type = NavType.LongType })) { entry ->
                 val id = entry.arguments?.getLong("id") ?: NEW_ENTRY
@@ -158,7 +169,17 @@ fun AppNav(nav: NavHostController = rememberNavController()) {
                     CostForm(vm, onDone = { nav.popBackStack() })
                 }
             }
-            composable(Routes.REMINDER) { Placeholder("Reminder") }
+            composable(Routes.REMINDER, arguments = listOf(navArgument("id") { type = NavType.LongType })) { entry ->
+                val id = entry.arguments?.getLong("id") ?: NEW_ENTRY
+                val vehicleId = loaded.selectedVehicleId
+                if (vehicleId == null) Placeholder("Reminder") else {
+                    val vm: ReminderEditViewModel = viewModel(
+                        key = "reminder-$vehicleId-$id",
+                        factory = ReminderEditViewModel.factory(vehicleId, id.takeIf { it != NEW_ENTRY }),
+                    )
+                    ReminderEditScreen(vm, onDone = { nav.popBackStack() })
+                }
+            }
         }
     }
 }
