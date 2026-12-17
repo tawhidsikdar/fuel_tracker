@@ -22,6 +22,7 @@ import androidx.compose.material3.FilterChip
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
 import androidx.compose.ui.Alignment
@@ -48,6 +49,7 @@ import java.util.Locale
 
 private val BarIdle = Color(0xFFD9D6CF)
 private val MonthShort = DateTimeFormatter.ofPattern("MMM", Locale.US)
+private val MonthYearShort = DateTimeFormatter.ofPattern("MMM yy", Locale.US)
 private val MonthLong = DateTimeFormatter.ofPattern("MMMM yyyy", Locale.US)
 private val MinSlot = 44.dp
 private val ChartHeight = 140.dp
@@ -120,7 +122,7 @@ fun StatsContent(
                 modifier = Modifier.testTag("stats-change"),
             )
         }
-        Chart(ui, metric, settings, onSelect)
+        Chart(ui, metric, range, settings, onSelect)
         Section("Breakdown")
         if (ui.breakdown.isEmpty()) {
             Text(Format.DASH, color = muted, modifier = Modifier.padding(horizontal = 16.dp).testTag("stats-breakdown-empty"))
@@ -157,12 +159,15 @@ private fun <T> Segmented(items: List<T>, current: T, label: (T) -> String, onPi
 }
 
 @Composable
-private fun Chart(ui: StatsUi, metric: StatsMetric, settings: PrefsData, onSelect: (YearMonth) -> Unit) {
+private fun Chart(ui: StatsUi, metric: StatsMetric, range: StatsRange, settings: PrefsData, onSelect: (YearMonth) -> Unit) {
     val max = ui.bars.mapNotNull { it.value }.maxOrNull()?.takeIf { it > 0.0 } ?: 1.0
     BoxWithConstraints(Modifier.fillMaxWidth().padding(horizontal = 8.dp)) {
         val slot: Dp = maxOf(MinSlot, maxWidth / ui.bars.size)
         // Twelve or more months do not fit at 44 dp each: the chart scrolls sideways.
-        Row(Modifier.horizontalScroll(rememberScrollState()).testTag("stats-chart")) {
+        val scroll = rememberScrollState()
+        // Show the latest months first: jump to the end whenever the range or metric changes.
+        LaunchedEffect(ui.bars.size, metric) { scroll.scrollTo(scroll.maxValue) }
+        Row(Modifier.horizontalScroll(scroll).testTag("stats-chart")) {
             ui.bars.forEach { bar ->
                 val isSelected = bar.yearMonth == ui.selected
                 val desc = "${MonthLong.format(bar.yearMonth)}, ${if (bar.value == null) "no data" else valueText(metric, bar.value, settings)}"
@@ -187,7 +192,8 @@ private fun Chart(ui: StatsUi, metric: StatsMetric, settings: PrefsData, onSelec
                         }
                     }
                     Text(
-                        MonthShort.format(bar.yearMonth), fontSize = 12.sp,
+                        // Over many months the same month name repeats, so All shows the year too.
+                        (if (range == StatsRange.ALL) MonthYearShort else MonthShort).format(bar.yearMonth), fontSize = 11.sp,
                         fontWeight = if (isSelected) FontWeight.Bold else FontWeight.Normal,
                         color = if (isSelected) MaterialTheme.colorScheme.onSurface else MaterialTheme.colorScheme.onSurfaceVariant,
                         modifier = Modifier.padding(top = 8.dp),

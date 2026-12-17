@@ -137,15 +137,11 @@ class StatsViewModel(private val repo: Repository, private val prefs: Prefs, pri
         val months = monthsOf(r, range)
         // The distance of the first visible month needs the readings before it, so it is computed from the whole history.
         val km = distances(r, months)
-        val values: Map<YearMonth, Double?> = months.associateWith { m ->
-            when (metric) {
-                StatsMetric.SPENDING -> spending(r, m).takeIf { it.total != 0.0 || hasSpending(r, m) }?.total
-                StatsMetric.MILEAGE -> mileage(r, m)
-                StatsMetric.DISTANCE -> km[m]
-            }
-        }
+        val values: Map<YearMonth, Double?> = months.associateWith { m -> valueOf(r, metric, m, km[m]) }
         val selected = picked?.takeIf { it in months } ?: months.last()
-        val prev = values[selected.minusMonths(1)]
+        // The previous month may lie outside the visible window, so it is computed on its own.
+        val before = selected.minusMonths(1)
+        val prev = if (before in months) values[before] else valueOf(r, metric, before, distances(r, listOf(before))[before])
         val sel = values[selected]
         val change = if (sel == null || prev == null || prev == 0.0) null else ((sel - prev) / prev * 100.0).roundToInt()
 
@@ -169,9 +165,19 @@ class StatsViewModel(private val repo: Repository, private val prefs: Prefs, pri
         )
     }
 
+    private fun valueOf(r: Records, metric: StatsMetric, m: YearMonth, km: Double?): Double? = when (metric) {
+        StatsMetric.SPENDING -> spending(r, m).takeIf { hasSpending(r, m) }?.total
+        StatsMetric.MILEAGE -> mileage(r, m)
+        StatsMetric.DISTANCE -> km
+    }
+
     /** A month with only zero-value entries still counts as having data. */
     private fun hasSpending(r: Records, m: YearMonth) =
         r.fillUps.any { YearMonth.from(it.time) == m } || r.costs.any { YearMonth.from(it.date) == m }
+
+    /** Never NaN or infinite: 0 when the denominator is not positive. */
+    private fun ratio(v: Double, denominator: Double): Double =
+        if (denominator > 0.0) (v / denominator).takeIf { it.isFinite() } ?: 0.0 else 0.0
 
     private fun breakdown(r: Records, metric: StatsMetric, m: YearMonth, km: Double?): List<BreakdownRow> = when (metric) {
         StatsMetric.SPENDING -> {
@@ -183,7 +189,7 @@ class StatsViewModel(private val repo: Repository, private val prefs: Prefs, pri
                 }
             }.filter { it.second > 0.0 }.sortedByDescending { it.second }
             val total = rows.sumOf { it.second }
-            rows.map { BreakdownRow(it.first, it.second, it.second / total) }
+            rows.map { BreakdownRow(it.first, it.second, ratio(it.second, total)) }
         }
         StatsMetric.MILEAGE -> {
             val byId = r.fillUps.associateBy { it.id }
@@ -192,7 +198,7 @@ class StatsViewModel(private val repo: Repository, private val prefs: Prefs, pri
                 .filter { YearMonth.from(it.first.time) == m }
                 .sortedBy { it.first.time }
             val max = rows.maxOfOrNull { it.second } ?: 1.0
-            rows.map { BreakdownRow(DayFormat.format(it.first.time), it.second, it.second / max) }
+            rows.map { BreakdownRow(DayFormat.format(it.first.time), it.second, ratio(it.second, max)) }
         }
         StatsMetric.DISTANCE -> if (km == null) emptyList() else listOf(BreakdownRow("km driven", km, 1.0))
     }

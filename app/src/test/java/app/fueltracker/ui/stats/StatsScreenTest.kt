@@ -79,6 +79,24 @@ class StatsScreenTest {
     }
 
     @Test
+    fun latestBarIsVisibleForM12AndAll() {
+        runBlocking {
+            val vid = repo.saveVehicle(Vehicle(0, "Bike", VehicleType.MOTORBIKE, 20.0, null))
+            prefs.setSelectedVehicleId(vid)
+            repo.saveFillUp(FillUp(0, vid, LocalDateTime.of(2025, 3, 14, 10, 0), 16000.0, 5.0, 100.0, 500.0, true, false, null, null))
+            repo.saveFillUp(FillUp(0, vid, LocalDateTime.of(2026, 12, 1, 10, 0), 17213.0, 5.0, 120.0, 600.0, true, false, null, null))
+        }
+        show()
+        rule.waitUntil(5_000) { rule.onAllNodesWithTagCount("bar-2026-12") == 1 }
+        rule.onNodeWithTag("stats-range-12 months").performClick()
+        rule.waitUntil(5_000) { rule.onAllNodesWithTagCount("bar-2026-01") == 1 }
+        rule.onNodeWithTag("bar-2026-12").assertIsDisplayed()
+        rule.onNodeWithTag("stats-range-All").performClick()
+        rule.waitUntil(5_000) { rule.onAllNodesWithTagCount("bar-2025-03") == 1 }
+        rule.onNodeWithTag("bar-2026-12").assertIsDisplayed()
+    }
+
+    @Test
     fun emptyVehicleShowsDashesWithoutCrashing() {
         runBlocking {
             val vid = repo.saveVehicle(Vehicle(0, "Bike", VehicleType.MOTORBIKE, 20.0, null))

@@ -208,4 +208,65 @@ class StatsViewModelTest {
         vm.setRange(StatsRange.ALL)
         assertThat(vm.ui.await { vm.range.value == StatsRange.ALL }.bars.map { it.yearMonth }).containsExactly(dec)
     }
+
+    @Test
+    fun changeIsComputedAgainstAMonthOutsideTheVisibleWindow() = runBlocking<Unit> {
+        val vid = load()
+        fill(vid, d(6, 10), 16500.0, 5.0, 200.0) // June is just before the M6 window (Jul..Dec)
+        fill(vid, d(7, 10), 16600.0, 5.0, 300.0)
+        val vm = vm()
+        vm.ui.await()
+        vm.selectMonth(YearMonth.of(2026, 7))
+        val ui = vm.ui.await { it.selected == YearMonth.of(2026, 7) }
+        assertThat(ui.bars.first().yearMonth).isEqualTo(YearMonth.of(2026, 7))
+        assertThat(ui.changePct).isEqualTo(50)
+    }
+
+    @Test
+    fun distanceUsesACostOdometerInAMonthWithoutFillUps() = runBlocking<Unit> {
+        val vid = load()
+        val cat = repo.saveCategory(CostCategory(0, "Tyres"))
+        repo.saveCost(Cost(0, vid, d(10, 15), cat, null, 80.0, 17100.0, null, null, null))
+        val vm = vm()
+        vm.setMetric(StatsMetric.DISTANCE)
+        val ui = vm.ui.await { vm.metric.value == StatsMetric.DISTANCE && it.bar(YearMonth.of(2026, 10)) != null }
+        assertThat(ui.bar(YearMonth.of(2026, 10))).isWithin(1e-9).of(200.0) // 17100 - start 16900
+        assertThat(ui.bar(nov)).isWithin(1e-9).of(113.0) // 17213 - the cost reading 17100
+    }
+
+    @Test
+    fun fillUpsAreBucketedByTheirOwnLocalMonth() = runBlocking<Unit> {
+        val vid = repo.saveVehicle(Vehicle(0, "Bike", VehicleType.MOTORBIKE, 20.0, null))
+        prefs.setSelectedVehicleId(vid)
+        repo.saveFillUp(FillUp(0, vid, LocalDateTime.of(2026, 10, 31, 23, 30), 1000.0, 5.0, 10.0, 50.0, true, false, null, null))
+        repo.saveFillUp(FillUp(0, vid, LocalDateTime.of(2026, 11, 1, 0, 0), 1100.0, 5.0, 20.0, 100.0, true, false, null, null))
+        val ui = vm().ui.await()
+        assertThat(ui.bar(YearMonth.of(2026, 10))).isWithin(1e-9).of(50.0)
+        assertThat(ui.bar(nov)).isWithin(1e-9).of(100.0)
+    }
+
+    @Test
+    fun allSpansMoreThanTwelveMonths() = runBlocking<Unit> {
+        val vid = load()
+        fill(vid, LocalDate.of(2025, 3, 5), 15000.0, 5.0, 100.0)
+        val vm = vm()
+        vm.setRange(StatsRange.ALL)
+        val ui = vm.ui.await { vm.range.value == StatsRange.ALL }
+        assertThat(ui.bars).hasSize(22)
+        assertThat(ui.bars.first().yearMonth).isEqualTo(YearMonth.of(2025, 3))
+        assertThat(ui.bars.last().yearMonth).isEqualTo(dec)
+    }
+
+    @Test
+    fun fractionsAreNeverNaNForZeroKmIntervals() = runBlocking<Unit> {
+        val vid = repo.saveVehicle(Vehicle(0, "Bike", VehicleType.MOTORBIKE, 20.0, null))
+        prefs.setSelectedVehicleId(vid)
+        fill(vid, d(12, 1), 17000.0, 5.0, 500.0)
+        fill(vid, d(12, 2), 17000.0, 5.0, 500.0) // same odometer: a 0 km interval
+        val vm = vm()
+        vm.setMetric(StatsMetric.MILEAGE)
+        val ui = vm.ui.await { vm.metric.value == StatsMetric.MILEAGE }
+        assertThat(ui.breakdown).isNotEmpty()
+        assertThat(ui.breakdown.all { it.fraction.isFinite() }).isTrue()
+    }
 }
