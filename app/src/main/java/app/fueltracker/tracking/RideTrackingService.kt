@@ -47,6 +47,7 @@ class RideTrackingService : Service() {
     private var ticker: Job? = null
 
     @Volatile private var latestStartId = 0
+    @Volatile private var destroyed = false
 
     override fun onBind(intent: Intent?): IBinder? = null
 
@@ -144,11 +145,13 @@ class RideTrackingService : Service() {
     }
 
     private fun finish() {
+        if (destroyed) return // a save that outlived the service: nothing left to stop
         ServiceCompat.stopForeground(this, ServiceCompat.STOP_FOREGROUND_REMOVE)
         stopSelfResult(latestStartId)
     }
 
     override fun onDestroy() {
+        destroyed = true
         // Stopped by the system mid-ride: keep the distance so far.
         val s = session
         session = null

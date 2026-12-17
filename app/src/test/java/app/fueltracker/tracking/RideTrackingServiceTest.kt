@@ -131,10 +131,10 @@ class RideTrackingServiceTest {
     fun stopsByItselfAfterFiveMinutesWithoutMovement(): Unit = runBlocking {
         val s = startService(RideTrackingService.ACTION_START_AUTO)
         rideTwoMinutesNorth()
-        // Standing still (about 1.4 m of jitter between fixes) for just under 5 minutes: still riding.
+        // Standing still (14 m of jitter within a reported 15 m accuracy) for just under 5 minutes: still riding.
         var sec = 125L
         while (sec < 120 + 295) {
-            emit(fix(sec, 24.0, lon = (sec % 2) * 0.00002))
+            emit(fix(sec, 24.0, accuracy = 15f, lon = (sec % 2) * 0.0002))
             sec += 5
         }
         Thread.sleep(200)
@@ -149,7 +149,7 @@ class RideTrackingServiceTest {
         }
         await(message = "auto stop") { runBlocking { rides().size == 2 } }
         val ride = rides().first { it.start >= t0 }
-        assertThat(ride.km).isWithin(0.1).of(expectedKm) // plus the jitter RideDistance accepts while standing
+        assertThat(ride.km).isWithin(0.01).of(expectedKm) // the standing jitter adds nothing
         assertThat(ride.auto).isTrue()
         await(message = "service stopped") { shadowOf(s).isStoppedBySelf }
         assertThat(location.running).isFalse()

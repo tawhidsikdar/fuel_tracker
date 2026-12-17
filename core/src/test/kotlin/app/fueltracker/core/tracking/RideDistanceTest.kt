@@ -77,4 +77,33 @@ class RideDistanceTest {
         r.add(fix(20, 200.0, base = base))
         assertThat(r.km).isWithin(0.002).of(0.2)
     }
+
+    // Degrees of longitude per metre at latitude 12.
+    private val degLonPerM = deg100m / 100.0 / Math.cos(Math.toRadians(12.0))
+
+    @Test fun standingStillWithFourteenMetreJitterAddsAlmostNothing() {
+        val r = RideDistance()
+        // Five minutes at 5 s, alternating 14 m east and back, reported accuracy 15 m (the wander is within the
+        // accuracy the phone reports): every fix passes the filters and stays a recent position.
+        for (i in 0..60) {
+            val east = if (i % 2 == 0) 0.0 else 14.0
+            assertThat(r.add(LocationFix(t0.plusSeconds(i * 5L), 12.0, 77.0 + east * degLonPerM, 15f))).isTrue()
+        }
+        assertThat(r.km).isLessThan(0.05)
+    }
+
+    @Test fun straightTwoKmRideAtFortyKmhMeasuresWithinTwoPercent() {
+        val r = RideDistance()
+        // 40 km/h = 55.6 m per 5 s fix; 36 fixes cover 2,000 m. Accuracy alternates 5 and 10 m.
+        val step = 2000.0 / 36
+        for (i in 0..36) r.add(fix(i * 5L, i * step, acc = if (i % 2 == 0) 5f else 10f))
+        assertThat(r.km).isWithin(0.04).of(2.0)
+    }
+
+    @Test fun slowCreepIsCountedOnceItLeavesTheJitterRadius() {
+        val r = RideDistance()
+        // 4 m per fix stays inside the 10 m radius each time, but the total 40 m is still counted.
+        for (i in 0..10) r.add(fix(i * 5L, i * 4.0))
+        assertThat(r.km).isWithin(0.005).of(0.036)
+    }
 }
