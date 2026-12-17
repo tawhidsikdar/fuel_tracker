@@ -95,6 +95,9 @@ interface RideDao {
     @Query("SELECT * FROM ride")
     suspend fun getAll(): List<RideEntity>
 
+    @Query("SELECT * FROM ride WHERE id = :id")
+    suspend fun get(id: Long): RideEntity?
+
     @Insert suspend fun insert(e: RideEntity): Long
     @Insert suspend fun insertAll(e: List<RideEntity>)
     @Update suspend fun update(e: RideEntity)

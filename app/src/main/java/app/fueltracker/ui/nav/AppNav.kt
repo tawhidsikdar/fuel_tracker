@@ -46,6 +46,13 @@ import app.fueltracker.ui.stats.StatsScreen
 import app.fueltracker.ui.stats.StatsViewModel
 import app.fueltracker.ui.onboarding.OnboardingScreen
 import app.fueltracker.ui.onboarding.OnboardingViewModel
+import app.fueltracker.ui.settings.RidesScreen
+import app.fueltracker.ui.settings.RidesViewModel
+import app.fueltracker.ui.settings.TrackingSettingsScreen
+import app.fueltracker.ui.settings.TrackingSettingsViewModel
+import androidx.compose.foundation.layout.defaultMinSize
+import androidx.compose.material3.TextButton
+import androidx.compose.ui.unit.dp
 
 object Routes {
     const val HOME = "home"
@@ -53,6 +60,8 @@ object Routes {
     const val STATS = "stats"
     const val REMINDERS = "reminders"
     const val SETTINGS = "settings"
+    const val TRACKING_SETTINGS = "settings/tracking"
+    const val RIDES = "settings/rides"
     const val FILLUP = "fillup/{id}"
     const val COST = "cost/{id}"
     const val REMINDER = "reminder/{id}"
@@ -148,7 +157,23 @@ fun AppNav(nav: NavHostController = rememberNavController()) {
                     onAdd = { nav.navigate(Routes.reminder(NEW_ENTRY)) },
                 )
             }
-            composable(Routes.SETTINGS) { Placeholder("Settings") }
+            composable(Routes.SETTINGS) {
+                // Until the real Settings screen exists, this placeholder links to Distance tracking.
+                Box(Modifier.fillMaxSize().testTag("screen-Settings"), contentAlignment = Alignment.Center) {
+                    TextButton(
+                        onClick = { nav.navigate(Routes.TRACKING_SETTINGS) },
+                        modifier = Modifier.defaultMinSize(minHeight = 48.dp),
+                    ) { Text("Distance tracking") }
+                }
+            }
+            composable(Routes.TRACKING_SETTINGS) {
+                val vm: TrackingSettingsViewModel = viewModel(factory = TrackingSettingsViewModel.Factory)
+                TrackingSettingsScreen(vm, onOpenRides = { nav.navigate(Routes.RIDES) })
+            }
+            composable(Routes.RIDES) {
+                val vm: RidesViewModel = viewModel(factory = RidesViewModel.Factory)
+                RidesScreen(vm, loaded.distanceUnit)
+            }
             composable(Routes.FILLUP, arguments = listOf(navArgument("id") { type = NavType.LongType })) { entry ->
                 val id = entry.arguments?.getLong("id") ?: NEW_ENTRY
                 val vehicleId = loaded.selectedVehicleId

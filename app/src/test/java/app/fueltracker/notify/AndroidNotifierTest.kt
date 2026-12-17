@@ -1,6 +1,7 @@
 package app.fueltracker.notify
 
 import android.app.Application
+import app.fueltracker.core.model.Ride
 import android.app.NotificationManager
 import android.content.Context
 import androidx.test.core.app.ApplicationProvider
@@ -37,5 +38,27 @@ class AndroidNotifierTest {
         val intent = shadowOf(notification.contentIntent).savedIntent
         assertThat(intent.component?.className).isEqualTo("app.fueltracker.MainActivity")
         assertThat(manager.notificationChannels.map { it.id }).containsAtLeast("alerts", "reminders", "tracking")
+    }
+
+    @Test
+    fun rideConfirmAsksWithANotOnBikeActionAndCancelsCleanly() {
+        shadowOf(app).grantPermissions("android.permission.POST_NOTIFICATIONS")
+        val n = AndroidNotifier(app)
+        val start = java.time.Instant.parse("2026-12-16T08:00:00Z")
+        n.rideConfirm(Ride(42, 1, start, start.plusSeconds(3600), 23.4, true, true), "My bike")
+        val notification = shadowOf(manager).allNotifications.single()
+        assertThat(notification.extras.getCharSequence("android.text").toString()).isEqualTo("Rode 23 km. Was this on My bike?")
+        val action = notification.actions.single()
+        assertThat(action.title.toString()).isEqualTo("Not on bike")
+        val pending = shadowOf(action.actionIntent)
+        assertThat(pending.isBroadcast).isTrue()
+        assertThat(pending.flags and android.app.PendingIntent.FLAG_IMMUTABLE).isNotEqualTo(0)
+        assertThat(pending.savedIntent.component?.className).isEqualTo("app.fueltracker.tracking.RideConfirmReceiver")
+        assertThat(pending.savedIntent.action).isEqualTo("app.fueltracker.action.NOT_ON_BIKE")
+        assertThat(pending.savedIntent.getLongExtra("rideId", -1)).isEqualTo(42L)
+
+        n.refuel(500.0)
+        n.cancelRideConfirm(); n.cancelRefuel()
+        assertThat(shadowOf(manager).allNotifications).isEmpty()
     }
 }

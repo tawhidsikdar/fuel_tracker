@@ -12,6 +12,7 @@ import app.fueltracker.core.model.Vehicle
 import app.fueltracker.data.Odometer
 import app.fueltracker.data.Prefs
 import app.fueltracker.data.Repository
+import app.fueltracker.data.trackedVehicle
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
@@ -41,14 +42,33 @@ object Checks {
         val settings = prefs.data.first()
 
         // 2 and 3. Refuel and fuel-low alerts for the tracked vehicle (else the selected one).
-        val watched = active.firstOrNull { it.id == settings.trackedVehicleId }
-            ?: active.firstOrNull { it.id == settings.selectedVehicleId }
-            ?: active.firstOrNull()
+        val watched = trackedVehicle(vehicles, settings.trackedVehicleId, settings.selectedVehicleId)
         if (watched != null) fuelChecks(repo, prefs, notifier, clock, watched)
 
         // 4. Reminders of every active vehicle.
         for (v in active) reminderChecks(repo, notifier, clock, v, today)
     }
+
+    /**
+     * After a ride of [vehicleId] stops counting: if the refuel alert was sent for that vehicle's latest fill-up
+     * and the distance since it, recomputed now, is below the alert distance, re-arm the alert and remove the
+     * notification. The fuel-low alert is left alone. Runs under the same lock as [runAll].
+     */
+    suspend fun withdrawRefuelIfBelow(repo: Repository, prefs: Prefs, notifier: Notifier, clock: Clock, vehicleId: Long) =
+        lock.withLock {
+            val p = prefs.data.first()
+            val fillUps = repo.fillUps(vehicleId).first()
+            val latest = fillUps.maxWithOrNull(compareBy<FillUp> { it.odometerKm }.thenBy { it.time }) ?: return@withLock
+            if (p.refuelAlertSentForFillUpId != latest.id) return@withLock
+            val estimate = Odometer.estimate(
+                fillUps, repo.costs(vehicleId).first(), repo.rides(vehicleId).first(), repo.trackingPeriods().first(), clock,
+            )
+            val driven = estimate?.let { OdometerEstimator.drivenSinceRefuel(it.km, fillUps) }
+            if (driven == null || driven < p.refuelAlertKm) {
+                prefs.setRefuelAlertSentForFillUpId(null)
+                notifier.cancelRefuel()
+            }
+        }
 
     private suspend fun fuelChecks(repo: Repository, prefs: Prefs, notifier: Notifier, clock: Clock, v: Vehicle) {
         val fillUps = repo.fillUps(v.id).first()

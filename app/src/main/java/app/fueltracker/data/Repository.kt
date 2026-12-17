@@ -22,6 +22,7 @@ class Repository(private val db: AppDatabase, private val prefs: Prefs) {
     fun categories(): Flow<List<CostCategory>> = db.categories().observeAll().map { l -> l.map { it.toModel() } }
     fun reminders(vehicleId: Long): Flow<List<Reminder>> = db.reminders().observe(vehicleId).map { l -> l.map { it.toModel() } }
     fun rides(vehicleId: Long): Flow<List<Ride>> = db.rides().observe(vehicleId).map { l -> l.map { it.toModel() } }
+    suspend fun ride(id: Long): Ride? = db.rides().get(id)?.toModel()
     fun trackingPeriods(): Flow<List<TrackingPeriod>> = db.trackingPeriods().observeAll().map { l -> l.map { it.toModel() } }
 
     // An id of 0 means insert; anything else updates. Each returns the row id.

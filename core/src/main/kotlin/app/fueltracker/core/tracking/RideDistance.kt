@@ -43,9 +43,10 @@ class RideDistance(
         return true
     }
 
-    private companion object {
-        const val EARTH_RADIUS_KM = 6371.0088
+    companion object {
+        private const val EARTH_RADIUS_KM = 6371.0088
 
+        /** Great-circle distance between two points, in km. */
         fun haversineKm(lat1: Double, lon1: Double, lat2: Double, lon2: Double): Double {
             val p1 = Math.toRadians(lat1)
             val p2 = Math.toRadians(lat2)

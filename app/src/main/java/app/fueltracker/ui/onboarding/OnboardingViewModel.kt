@@ -36,7 +36,12 @@ data class OnboardingState(
 
 private fun String.toNumber(): Double? = trim().replace(',', '.').toDoubleOrNull()?.takeIf { it.isFinite() && it >= 0 }
 
-class OnboardingViewModel(private val repository: Repository, private val prefs: Prefs) : ViewModel() {
+class OnboardingViewModel(
+    private val repository: Repository,
+    private val prefs: Prefs,
+    /** Registers transitions and opens a tracking period once tracking is on. */
+    private val onTrackingDecided: suspend () -> Unit = {},
+) : ViewModel() {
     private val _state = MutableStateFlow(OnboardingState())
     val state: StateFlow<OnboardingState> = _state
 
@@ -73,6 +78,7 @@ class OnboardingViewModel(private val repository: Repository, private val prefs:
     /** Tracking is switched on only when location, background location and activity recognition were all granted. */
     suspend fun finish(location: Boolean, background: Boolean, activity: Boolean) {
         prefs.setTrackingEnabled(location && background && activity)
+        onTrackingDecided()
         prefs.setOnboardingDone(true)
     }
 
@@ -80,7 +86,7 @@ class OnboardingViewModel(private val repository: Repository, private val prefs:
         val Factory = viewModelFactory {
             initializer {
                 val c = (this[APPLICATION_KEY] as FuelTrackerApp).container
-                OnboardingViewModel(c.repository, c.prefs)
+                OnboardingViewModel(c.repository, c.prefs) { c.tracking.reconcile() }
             }
         }
     }

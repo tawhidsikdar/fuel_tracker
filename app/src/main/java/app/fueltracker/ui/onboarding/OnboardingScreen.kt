@@ -1,10 +1,6 @@
 package app.fueltracker.ui.onboarding
 
 import android.Manifest
-import android.content.pm.PackageManager
-import android.os.Build
-import androidx.activity.compose.rememberLauncherForActivityResult
-import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Spacer
@@ -34,8 +30,9 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.unit.dp
-import androidx.core.content.ContextCompat
 import app.fueltracker.core.model.VehicleType
+import app.fueltracker.ui.common.TrackingPermissions
+import app.fueltracker.ui.common.rememberTrackingPermissionRequest
 import kotlinx.coroutines.launch
 
 private val TouchTarget = Modifier.fillMaxWidth().defaultMinSize(minHeight = 48.dp)
@@ -125,51 +122,16 @@ private fun TrackingStep(vm: OnboardingViewModel) {
     var refused by remember { mutableStateOf(false) }
     var finishing by remember { mutableStateOf(false) }
 
-    fun granted(p: String) = ContextCompat.checkSelfPermission(context, p) == PackageManager.PERMISSION_GRANTED
-
-    // Background location and activity recognition only exist as runtime permissions on API 29+.
-    fun needed(p: String) = when (p) {
-        Manifest.permission.ACCESS_BACKGROUND_LOCATION, Manifest.permission.ACTIVITY_RECOGNITION ->
-            Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q
-        Manifest.permission.POST_NOTIFICATIONS -> Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU
-        else -> true
-    }
-
     fun finish() {
         if (finishing) return
         finishing = true
-        val fine = granted(Manifest.permission.ACCESS_FINE_LOCATION)
-        val bg = fine && (!needed(Manifest.permission.ACCESS_BACKGROUND_LOCATION) || granted(Manifest.permission.ACCESS_BACKGROUND_LOCATION))
-        val act = !needed(Manifest.permission.ACTIVITY_RECOGNITION) || granted(Manifest.permission.ACTIVITY_RECOGNITION)
+        val fine = TrackingPermissions.granted(context, Manifest.permission.ACCESS_FINE_LOCATION)
+        val bg = fine && TrackingPermissions.granted(context, Manifest.permission.ACCESS_BACKGROUND_LOCATION)
+        val act = TrackingPermissions.granted(context, Manifest.permission.ACTIVITY_RECOGNITION)
         scope.launch { vm.finish(fine, bg, act) }
     }
 
-    var current by remember { mutableStateOf<String?>(null) }
-    val asked = remember { mutableSetOf<String>() }
-    lateinit var requestNext: () -> Unit
-    val launcher = rememberLauncherForActivityResult(ActivityResultContracts.RequestPermission()) { ok ->
-        if (!ok && current != Manifest.permission.POST_NOTIFICATIONS) refused = true
-        requestNext()
-    }
-    requestNext = {
-        // In order: location, then background location (only once location is granted), activity, notifications.
-        val next = listOf(
-            Manifest.permission.ACCESS_FINE_LOCATION,
-            Manifest.permission.ACCESS_BACKGROUND_LOCATION,
-            Manifest.permission.ACTIVITY_RECOGNITION,
-            Manifest.permission.POST_NOTIFICATIONS,
-        ).firstOrNull { p ->
-            p !in asked && needed(p) && !granted(p) &&
-                (p != Manifest.permission.ACCESS_BACKGROUND_LOCATION || granted(Manifest.permission.ACCESS_FINE_LOCATION))
-        }
-        if (next != null) {
-            asked += next
-            current = next
-            launcher.launch(next)
-        } else if (!refused) {
-            finish()
-        }
-    }
+    val request = rememberTrackingPermissionRequest { refusedAny -> if (refusedAny) refused = true else finish() }
 
     Text("Ride tracking", style = MaterialTheme.typography.headlineMedium)
     Text(
@@ -181,7 +143,7 @@ private fun TrackingStep(vm: OnboardingViewModel) {
         Text("No problem — the app will estimate your distance instead.", color = MaterialTheme.colorScheme.onSurface)
         Button(onClick = { finish() }, modifier = TouchTarget) { Text("Continue") }
     } else {
-        Button(onClick = { requestNext() }, modifier = TouchTarget) { Text("Allow tracking") }
+        Button(onClick = { request() }, modifier = TouchTarget) { Text("Allow tracking") }
         OutlinedButton(
             onClick = { refused = true },
             modifier = TouchTarget,

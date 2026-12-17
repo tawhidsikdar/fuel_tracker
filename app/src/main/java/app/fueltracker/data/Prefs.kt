@@ -37,6 +37,8 @@ data class PrefsData(
     /** Empty means use the phone region's currency. */
     val currency: String = "",
     val onboardingDone: Boolean = false,
+    /** Set once the "tracking paused" notice is sent; cleared when the permissions are granted again. */
+    val permissionLostNotified: Boolean = false,
 )
 
 class Prefs(context: Context, fileName: String = "settings") {
@@ -60,6 +62,7 @@ class Prefs(context: Context, fileName: String = "settings") {
         val volumeUnit = stringPreferencesKey("volumeUnit")
         val currency = stringPreferencesKey("currency")
         val onboardingDone = booleanPreferencesKey("onboardingDone")
+        val permissionLostNotified = booleanPreferencesKey("permissionLostNotified")
     }
 
     private inline fun <reified E : Enum<E>> Preferences.enumOr(key: Preferences.Key<String>, default: E): E =
@@ -82,6 +85,7 @@ class Prefs(context: Context, fileName: String = "settings") {
             volumeUnit = p.enumOr(K.volumeUnit, d.volumeUnit),
             currency = p[K.currency] ?: d.currency,
             onboardingDone = p[K.onboardingDone] ?: d.onboardingDone,
+            permissionLostNotified = p[K.permissionLostNotified] ?: d.permissionLostNotified,
         )
     }
 
@@ -103,6 +107,7 @@ class Prefs(context: Context, fileName: String = "settings") {
     suspend fun setVolumeUnit(v: VolumeUnit) = set(K.volumeUnit, v.name)
     suspend fun setCurrency(v: String) = set(K.currency, v)
     suspend fun setOnboardingDone(v: Boolean) = set(K.onboardingDone, v)
+    suspend fun setPermissionLostNotified(v: Boolean) = set(K.permissionLostNotified, v)
 
     /** Every stored key as a string; keys that were never set (null ids) are omitted. */
     suspend fun asMap(): Map<String, String> =
@@ -129,6 +134,7 @@ class Prefs(context: Context, fileName: String = "settings") {
             put(K.volumeUnit) { s -> VolumeUnit.entries.firstOrNull { it.name == s }?.name }
             put(K.currency) { it }
             put(K.onboardingDone) { it.toBooleanStrictOrNull() }
+            put(K.permissionLostNotified) { it.toBooleanStrictOrNull() }
         }
     }
 }

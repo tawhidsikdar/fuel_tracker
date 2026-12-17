@@ -20,7 +20,11 @@ object NotificationText {
         return if (parts.isEmpty()) "$name due soon" else "$name due soon — ${parts.joinToString(" or ")} left"
     }
 
-    fun rideConfirm(rideKm: Double) = "Was this ${km(rideKm)} km ride on your bike?"
+    fun rideConfirm(rideKm: Double, vehicleName: String) = "Rode ${km(rideKm)} km. Was this on $vehicleName?"
+
+    const val TRACKING = "Tracking ride distance"
+
+    const val PERMISSION_LOST = "Rides are no longer tracked, so distance is estimated. Tap to fix the permissions in Settings."
 
     fun reminderDue(name: String) = "$name is due now"
 }

@@ -24,4 +24,7 @@ class NotificationTextTest {
     }
 
     @Test fun due() = assertThat(NotificationText.reminderDue("Oil change")).isEqualTo("Oil change is due now")
+
+    @Test fun rideConfirmNamesTheDistanceAndVehicle() =
+        assertThat(NotificationText.rideConfirm(23.4, "My bike")).isEqualTo("Rode 23 km. Was this on My bike?")
 }
