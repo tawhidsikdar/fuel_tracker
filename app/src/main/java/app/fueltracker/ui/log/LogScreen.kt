@@ -29,11 +29,11 @@ import androidx.compose.material3.Text
 import androidx.compose.material3.rememberSwipeToDismissBoxState
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.collectAsState
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
-import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
-import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.testTag
@@ -65,20 +65,17 @@ fun LogScreen(
     onOpenFillUp: (Long) -> Unit,
     onOpenCost: (Long) -> Unit,
 ) {
-    var filter by remember { mutableStateOf<LogFilter>(LogFilter.All) }
-    val rows by remember(filter) { vm.rows(filter) }.collectAsState()
+    val filter by vm.filter.collectAsState()
+    val rows by vm.rows.collectAsState()
     val categories by vm.costCategories.collectAsState()
     val settings by vm.settings.collectAsState()
-    // A filter for a category that no longer has costs would show nothing: fall back to All.
-    val current = filter
-    val selected = if (current is LogFilter.Category && categories.none { it.id == current.id }) LogFilter.All else current
     LogContent(
         rows = rows,
-        filter = selected,
+        filter = filter,
         categories = categories.map { it.id to it.name },
         settings = settings,
         switcher = { VehicleSwitcher(repository, prefs) },
-        onFilter = { filter = it },
+        onFilter = vm::setFilter,
         onOpenFillUp = onOpenFillUp,
         onOpenCost = onOpenCost,
         onDelete = vm::delete,
@@ -89,7 +86,8 @@ fun LogScreen(
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
 fun LogContent(
-    rows: List<LogRow>,
+    /** Null while loading: nothing is drawn, so the empty state never flashes. */
+    rows: List<LogRow>?,
     filter: LogFilter,
     categories: List<Pair<Long, String>>,
     settings: PrefsData,
@@ -124,7 +122,9 @@ fun LogContent(
                     Chip(name, (filter as? LogFilter.Category)?.id == id) { onFilter(LogFilter.Category(id)) }
                 }
             }
-            if (rows.isEmpty()) {
+            if (rows == null) {
+                Box(Modifier.fillMaxSize().testTag("log-loading"))
+            } else if (rows.isEmpty()) {
                 Box(Modifier.fillMaxSize().padding(24.dp), contentAlignment = Alignment.Center) {
                     Text(LOG_EMPTY_TEXT, color = MaterialTheme.colorScheme.onSurfaceVariant, modifier = Modifier.testTag("log-empty"))
                 }
@@ -134,9 +134,11 @@ fun LogContent(
                         when (row) {
                             is LogRow.MonthHeader -> MonthHeaderRow(row, settings.currency)
                             is LogRow.FillUpRow -> SwipeRow(
+                                row,
                                 onDelete = { deleted(row) },
                             ) { FillUpItem(row, settings) { onOpenFillUp(row.fillUp.id) } }
                             is LogRow.CostRow -> SwipeRow(
+                                row,
                                 onDelete = { deleted(row) },
                             ) { CostItem(row, settings.currency) { onOpenCost(row.cost.id) } }
                         }
@@ -172,12 +174,15 @@ private fun MonthHeaderRow(h: LogRow.MonthHeader, currency: String) {
 
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
-private fun SwipeRow(onDelete: () -> Unit, content: @Composable () -> Unit) {
+private fun SwipeRow(row: LogRow, onDelete: () -> Unit, content: @Composable () -> Unit) {
+    val latestOnDelete by rememberUpdatedState(onDelete)
     val state = rememberSwipeToDismissBoxState(
         confirmValueChange = { value ->
-            if (value == SwipeToDismissBoxValue.EndToStart) { onDelete(); true } else false
+            if (value == SwipeToDismissBoxValue.EndToStart) { latestOnDelete(); true } else false
         },
     )
+    // An undone row reuses its list key, so make sure it does not come back already swiped away.
+    LaunchedEffect(row) { if (state.currentValue != SwipeToDismissBoxValue.Settled) state.snapTo(SwipeToDismissBoxValue.Settled) }
     SwipeToDismissBox(
         state = state,
         enableDismissFromStartToEnd = false,

@@ -21,7 +21,7 @@ import kotlinx.coroutines.flow.SharingStarted
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.combine
 import kotlinx.coroutines.flow.distinctUntilChanged
-import kotlinx.coroutines.flow.emptyFlow
+import kotlinx.coroutines.flow.flowOf
 import kotlinx.coroutines.flow.flatMapLatest
 import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.flow.stateIn
@@ -57,7 +57,7 @@ class LogViewModel(private val repo: Repository, private val prefs: Prefs) : Vie
 
     @OptIn(ExperimentalCoroutinesApi::class)
     private val records: Flow<Records> = vehicle.flatMapLatest { v ->
-        if (v == null) emptyFlow()
+        if (v == null) flowOf(Records(emptyList(), emptyList(), emptyList()))
         else combine(repo.fillUps(v.id), repo.costs(v.id), repo.categories()) { f, c, cat -> Records(f, c, cat) }
     }
 
@@ -69,9 +69,26 @@ class LogViewModel(private val repo: Repository, private val prefs: Prefs) : Vie
         r.categories.filter { it.id in used }
     }.stateIn(viewModelScope, SharingStarted.WhileSubscribed(5_000), emptyList())
 
-    /** Rows for one filter. Month headers only appear for months that have rows under that filter. */
-    fun rows(filter: LogFilter): StateFlow<List<LogRow>> =
-        records.map { build(it, filter) }.stateIn(viewModelScope, SharingStarted.WhileSubscribed(5_000), emptyList())
+    private val requested = MutableStateFlow<LogFilter>(LogFilter.All)
+
+    private class View(val filter: LogFilter, val rows: List<LogRow>)
+
+    /** One computation yields the effective filter and its rows together, so they can never disagree. */
+    private val view: Flow<View> = combine(requested, records) { f, r ->
+        // A category with no costs left cannot be selected: show All instead.
+        val effective = if (f is LogFilter.Category && r.costs.none { it.categoryId == f.id }) LogFilter.All else f
+        View(effective, build(r, effective))
+    }
+
+    /** The filter in effect. It follows the user's choice again if the category's costs come back (undo). */
+    val filter: StateFlow<LogFilter> =
+        view.map { it.filter }.distinctUntilChanged().stateIn(viewModelScope, SharingStarted.WhileSubscribed(5_000), LogFilter.All)
+
+    fun setFilter(f: LogFilter) { requested.value = f }
+
+    /** Rows under [filter], newest first with month headers. Null until the first load. */
+    val rows: StateFlow<List<LogRow>?> =
+        view.map<View, List<LogRow>?> { it.rows }.stateIn(viewModelScope, SharingStarted.WhileSubscribed(5_000), null)
 
     private class Entry(val date: LocalDate, val time: LocalTime, val id: Long, val kindOrder: Int, val row: LogRow, val money: Double)
 
