@@ -48,6 +48,9 @@ class AndroidNotifierTest {
         n.rideConfirm(Ride(42, 1, start, start.plusSeconds(3600), 23.4, true, true), "My bike")
         val notification = shadowOf(manager).allNotifications.single()
         assertThat(notification.extras.getCharSequence("android.text").toString()).isEqualTo("Rode 23 km. Was this on My bike?")
+        // The question must be seen: a default-importance channel, not the quiet tracking one.
+        assertThat(notification.channelId).isEqualTo("rides")
+        assertThat(manager.getNotificationChannel("rides").importance).isEqualTo(android.app.NotificationManager.IMPORTANCE_DEFAULT)
         val action = notification.actions.single()
         assertThat(action.title.toString()).isEqualTo("Not on bike")
         val pending = shadowOf(action.actionIntent)
@@ -60,5 +63,12 @@ class AndroidNotifierTest {
         n.refuel(500.0)
         n.cancelRideConfirm(); n.cancelRefuel()
         assertThat(shadowOf(manager).allNotifications).isEmpty()
+    }
+
+    @Test
+    fun permissionLostIsPostedOnTheDefaultImportanceRidesChannel() {
+        shadowOf(app).grantPermissions("android.permission.POST_NOTIFICATIONS")
+        AndroidNotifier(app).permissionLost()
+        assertThat(shadowOf(manager).allNotifications.single().channelId).isEqualTo("rides")
     }
 }

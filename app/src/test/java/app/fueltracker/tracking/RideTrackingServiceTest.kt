@@ -57,19 +57,28 @@ class RideTrackingServiceTest {
 
     @After
     fun tearDown() {
-        service?.destroy()
+        // The service's work resumes on the main looper, which Robolectric clears between tests: let every
+        // coroutine (including a save that outlives onDestroy) finish before the next test.
+        service?.let { controller ->
+            controller.destroy()
+            await(message = "service work finished") { controller.get().job.children.none() }
+        }
         RideTrackingService.activeState.value = null
+        RideTrackingService.startForeground = RideTrackingService.defaultStartForeground
     }
 
     // ---- helpers ----
 
+    private var startId = 0
+
     private fun startService(action: String): RideTrackingService {
         val intent = RideTrackingService.intent(app, action)
         val existing = service
+        startId++
         if (existing == null) {
-            service = Robolectric.buildService(RideTrackingService::class.java, intent).create().startCommand(0, 1)
+            service = Robolectric.buildService(RideTrackingService::class.java, intent).create().startCommand(0, startId)
         } else {
-            existing.withIntent(intent).startCommand(0, 2)
+            existing.withIntent(intent).startCommand(0, startId)
         }
         return service!!.get()
     }
@@ -131,10 +140,10 @@ class RideTrackingServiceTest {
     fun stopsByItselfAfterFiveMinutesWithoutMovement(): Unit = runBlocking {
         val s = startService(RideTrackingService.ACTION_START_AUTO)
         rideTwoMinutesNorth()
-        // Standing still (14 m of jitter within a reported 15 m accuracy) for just under 5 minutes: still riding.
+        // Standing still (14 m of jitter at 8 m accuracy) for just under 5 minutes: still riding.
         var sec = 125L
         while (sec < 120 + 295) {
-            emit(fix(sec, 24.0, accuracy = 15f, lon = (sec % 2) * 0.0002))
+            emit(fix(sec, 24.0, accuracy = 8f, lon = (sec % 2) * 0.0002))
             sec += 5
         }
         Thread.sleep(200)
@@ -215,8 +224,8 @@ class RideTrackingServiceTest {
     @Test
     fun missingPermissionsAtStartMeanNoServiceClosedPeriodAndOneNotice(): Unit = runBlocking {
         granted = false
-        c.tracking.onTransition(enter = true)
-        c.tracking.onTransition(enter = true)
+        c.tracking.onTransition(ActivityKind.VEHICLE, enter = true)
+        c.tracking.onTransition(ActivityKind.VEHICLE, enter = true)
         assertThat(shadowOf(app).nextStartedService).isNull()
         assertThat(c.repository.trackingPeriods().first().none { it.end == null }).isTrue()
         assertThat(notifier.permissionLostCount).isEqualTo(1)
@@ -233,25 +242,25 @@ class RideTrackingServiceTest {
 
     @Test
     fun enterStartsAnAutoRideExitStopsOnlyAnAutoRide(): Unit = runBlocking {
-        c.tracking.onTransition(enter = true)
+        c.tracking.onTransition(ActivityKind.VEHICLE, enter = true)
         val started = shadowOf(app).nextStartedService
         assertThat(started.action).isEqualTo(RideTrackingService.ACTION_START_AUTO)
         assertThat(started.component?.className).isEqualTo(RideTrackingService::class.java.name)
 
         RideTrackingService.activeState.value = ActiveRide(auto = false, start = t0)
-        c.tracking.onTransition(enter = true) // already riding
-        c.tracking.onTransition(enter = false) // manual ride: EXIT does not end it
+        c.tracking.onTransition(ActivityKind.VEHICLE, enter = true) // already riding
+        c.tracking.onTransition(ActivityKind.VEHICLE, enter = false) // manual ride: EXIT does not end it
         assertThat(shadowOf(app).nextStartedService).isNull()
 
         RideTrackingService.activeState.value = ActiveRide(auto = true, start = t0)
-        c.tracking.onTransition(enter = false)
+        c.tracking.onTransition(ActivityKind.VEHICLE, enter = false)
         assertThat(shadowOf(app).nextStartedService.action).isEqualTo(RideTrackingService.ACTION_STOP)
     }
 
     @Test
     fun transitionsAreIgnoredWhileTrackingIsOff(): Unit = runBlocking {
         c.prefs.setTrackingEnabled(false)
-        c.tracking.onTransition(enter = true)
+        c.tracking.onTransition(ActivityKind.VEHICLE, enter = true)
         assertThat(shadowOf(app).nextStartedService).isNull()
     }
 
@@ -315,6 +324,128 @@ class RideTrackingServiceTest {
         RideActions.setCounted(c.repository, c.prefs, notifier, clock, rideId, counted = true)
         assertThat(c.repository.ride(rideId)?.counted).isTrue()
         assertThat(notifier.refuels).containsExactly(320.0)
+    }
+
+    // ---- fix round 2 ----
+
+    @Test
+    fun anAutoRideEndsOnlyWhenNeitherActivityTypeIsStillEntered(): Unit = runBlocking {
+        c.tracking.onTransition(ActivityKind.BICYCLE, enter = true)
+        assertThat(shadowOf(app).nextStartedService.action).isEqualTo(RideTrackingService.ACTION_START_AUTO)
+        RideTrackingService.activeState.value = ActiveRide(auto = true, start = t0)
+        c.tracking.onTransition(ActivityKind.VEHICLE, enter = true)
+        c.tracking.onTransition(ActivityKind.VEHICLE, enter = false) // still on the "bicycle"
+        assertThat(shadowOf(app).nextStartedService).isNull()
+        c.tracking.onTransition(ActivityKind.BICYCLE, enter = false)
+        assertThat(shadowOf(app).nextStartedService.action).isEqualTo(RideTrackingService.ACTION_STOP)
+    }
+
+    @Test
+    fun anExitOfTheOtherTypeMidRideKeepsTheRide(): Unit = runBlocking {
+        c.tracking.onTransition(ActivityKind.BICYCLE, enter = true)
+        assertThat(shadowOf(app).nextStartedService.action).isEqualTo(RideTrackingService.ACTION_START_AUTO)
+        RideTrackingService.activeState.value = ActiveRide(auto = true, start = t0)
+        c.tracking.onTransition(ActivityKind.VEHICLE, enter = false)
+        assertThat(shadowOf(app).nextStartedService).isNull()
+    }
+
+    @Test
+    fun aStartArrivingWhileTheLastRideSavesSurvivesAndIsSaved(): Unit = runBlocking {
+        val s = startService(RideTrackingService.ACTION_START_MANUAL)
+        rideTwoMinutesNorth()
+        // STOP, then a START before the first ride's save has finished.
+        stop()
+        clock.now = t0.plusSeconds(200)
+        startService(RideTrackingService.ACTION_START_AUTO)
+        await(message = "first ride saved") { runBlocking { rides().size == 2 } }
+        await(message = "second ride running") { location.running && location.startCount == 2 }
+        Thread.sleep(100)
+        org.robolectric.shadows.ShadowLooper.idleMainLooper()
+        assertThat(shadowOf(s).isStoppedBySelf).isFalse()
+        assertThat(RideTrackingService.active.value?.auto).isTrue()
+
+        for (i in 0..10) emit(fix(200 + i * 5L, 30.0 + i))
+        clock.now = t0.plusSeconds(260)
+        stop()
+        await(message = "second ride saved") { runBlocking { rides().size == 3 } }
+        val second = rides().first { it.start == t0.plusSeconds(200) }
+        assertThat(second.km).isWithin(0.01).of(10 * 0.11119)
+        await(message = "service stopped") { shadowOf(s).isStoppedBySelf }
+    }
+
+    @Test
+    fun aRefusedForegroundStartIsNotAPermissionLoss(): Unit = runBlocking {
+        c.tracking.startForegroundService = { _, _ -> throw IllegalStateException("not allowed") }
+        c.tracking.onTransition(ActivityKind.VEHICLE, enter = true)
+        assertThat(c.repository.trackingPeriods().first().count { it.end == null }).isEqualTo(1)
+        assertThat(notifier.permissionLostCount).isEqualTo(0)
+
+        c.tracking.startForegroundService = { _, _ -> throw SecurityException("no location") }
+        c.tracking.onTransition(ActivityKind.VEHICLE, enter = true)
+        assertThat(c.repository.trackingPeriods().first().none { it.end == null }).isTrue()
+        assertThat(notifier.permissionLostCount).isEqualTo(1)
+    }
+
+    @Test
+    fun serviceThatCannotEnterTheForegroundStopsWithoutBlamingPermissions(): Unit = runBlocking {
+        RideTrackingService.startForeground = { _, _ -> throw IllegalStateException("not allowed") }
+        val s = startService(RideTrackingService.ACTION_START_AUTO)
+        await(message = "service stopped") { shadowOf(s).isStoppedBySelf }
+        Thread.sleep(50)
+        org.robolectric.shadows.ShadowLooper.idleMainLooper()
+        assertThat(location.startCount).isEqualTo(0)
+        assertThat(notifier.permissionLostCount).isEqualTo(0)
+        assertThat(c.repository.trackingPeriods().first().count { it.end == null }).isEqualTo(1)
+    }
+
+    @Test
+    fun serviceRefusedForegroundForAPermissionFallsBack(): Unit = runBlocking {
+        RideTrackingService.startForeground = { _, _ -> throw SecurityException("no location") }
+        val s = startService(RideTrackingService.ACTION_START_AUTO)
+        await(message = "service stopped") { shadowOf(s).isStoppedBySelf }
+        await(message = "fallback") { notifier.permissionLostCount == 1 }
+        assertThat(location.startCount).isEqualTo(0)
+        assertThat(c.repository.trackingPeriods().first().none { it.end == null }).isTrue()
+    }
+
+    /** Stationary at the end of [rideTwoMinutesNorth] from 125 s up to [untilSec]. */
+    private fun standStill(fromSec: Long, untilSec: Long): Long {
+        var sec = fromSec
+        while (sec <= untilSec) { emit(fix(sec, 24.0)); sec += 5 }
+        return sec
+    }
+
+    @Test
+    fun anAutoRideWhileStillInVehicleWaitsFifteenMinutesBeforeStopping(): Unit = runBlocking {
+        c.tracking.onTransition(ActivityKind.VEHICLE, enter = true) // the detector says we are riding
+        val s = startService(RideTrackingService.ACTION_START_AUTO)
+        rideTwoMinutesNorth()
+        val sec = standStill(125, 120 + 14 * 60 + 55) // a 14 m 55 s traffic jam
+        Thread.sleep(200)
+        org.robolectric.shadows.ShadowLooper.idleMainLooper()
+        assertThat(rides()).hasSize(1)
+        assertThat(RideTrackingService.active.value).isNotNull()
+        standStill(sec, 120 + 15 * 60 + 5)
+        await(message = "auto stop after 15 minutes") { runBlocking { rides().size == 2 } }
+        await(message = "service stopped") { shadowOf(s).isStoppedBySelf }
+    }
+
+    @Test
+    fun aManualRideStopsAfterFiveMinutesEvenWhileInVehicle(): Unit = runBlocking {
+        c.tracking.onTransition(ActivityKind.VEHICLE, enter = true)
+        startService(RideTrackingService.ACTION_START_MANUAL)
+        rideTwoMinutesNorth()
+        standStill(125, 120 + 5 * 60 + 5)
+        await(message = "auto stop after 5 minutes") { runBlocking { rides().size == 2 } }
+        assertThat(rides().first { it.start >= t0 }.auto).isFalse()
+    }
+
+    @Test
+    fun stopRightAfterStartIsNotLost(): Unit = runBlocking {
+        assertThat(c.tracking.startManualRide()).isTrue()
+        assertThat(shadowOf(app).nextStartedService.action).isEqualTo(RideTrackingService.ACTION_START_MANUAL)
+        c.tracking.stopRide() // the service has not begun the ride yet
+        assertThat(shadowOf(app).nextStartedService.action).isEqualTo(RideTrackingService.ACTION_STOP)
     }
 
     private fun sendNotOnBike(rideId: Long) {

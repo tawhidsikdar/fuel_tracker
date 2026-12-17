@@ -16,13 +16,13 @@ data class LocationFix(val time: Instant, val lat: Double, val lon: Double, val 
  * last accepted fix, or when reaching it from the last accepted fix would need more than [maxSpeedKmh].
  *
  * Standing still, GPS wanders within its accuracy. So distance is only counted from an "anchor" fix: an
- * accepted fix further from the anchor than max(either accuracy, [minStepM]) adds that distance and becomes the
+ * accepted fix further from the anchor than max(the sum of both accuracies, [minStepM]) adds that distance and becomes the
  * new anchor; a nearer one is accepted (it still counts as a recent position) but adds nothing.
  */
 class RideDistance(
     private val maxAccuracyM: Float = 30f,
     private val maxSpeedKmh: Double = 180.0,
-    private val minStepM: Double = 10.0,
+    private val minStepM: Double = 15.0,
 ) {
     private var last: LocationFix? = null
     private var anchor: LocationFix? = null
@@ -48,7 +48,7 @@ class RideDistance(
         last = fix
         val a = anchor ?: fix
         val fromAnchorKm = haversineKm(a.lat, a.lon, fix.lat, fix.lon)
-        if (fromAnchorKm * 1000.0 > maxOf(a.accuracyM.toDouble(), fix.accuracyM.toDouble(), minStepM)) {
+        if (fromAnchorKm * 1000.0 > maxOf(a.accuracyM.toDouble() + fix.accuracyM, minStepM)) {
             km += fromAnchorKm
             anchor = fix
         }

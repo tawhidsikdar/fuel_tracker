@@ -83,11 +83,11 @@ class RideDistanceTest {
 
     @Test fun standingStillWithFourteenMetreJitterAddsAlmostNothing() {
         val r = RideDistance()
-        // Five minutes at 5 s, alternating 14 m east and back, reported accuracy 15 m (the wander is within the
-        // accuracy the phone reports): every fix passes the filters and stays a recent position.
+        // Five minutes at 5 s, alternating 14 m east and back, 8 m accuracy: every fix passes the filters and stays
+        // a recent position, but none moves further than 8 + 8 = 16 m from the anchor.
         for (i in 0..60) {
             val east = if (i % 2 == 0) 0.0 else 14.0
-            assertThat(r.add(LocationFix(t0.plusSeconds(i * 5L), 12.0, 77.0 + east * degLonPerM, 15f))).isTrue()
+            assertThat(r.add(LocationFix(t0.plusSeconds(i * 5L), 12.0, 77.0 + east * degLonPerM, 8f))).isTrue()
         }
         assertThat(r.km).isLessThan(0.05)
     }
@@ -102,8 +102,9 @@ class RideDistanceTest {
 
     @Test fun slowCreepIsCountedOnceItLeavesTheJitterRadius() {
         val r = RideDistance()
-        // 4 m per fix stays inside the 10 m radius each time, but the total 40 m is still counted.
+        // 4 m per fix stays inside the 15 m radius each time, but every 16 m is counted once reached:
+        // 32 of the 40 m, the last 8 m still pending.
         for (i in 0..10) r.add(fix(i * 5L, i * 4.0))
-        assertThat(r.km).isWithin(0.005).of(0.036)
+        assertThat(r.km).isWithin(0.002).of(0.032)
     }
 }

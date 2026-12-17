@@ -15,11 +15,19 @@ import com.google.android.gms.location.DetectedActivity
 class TransitionReceiver : BroadcastReceiver() {
     override fun onReceive(context: Context, intent: Intent) {
         if (!ActivityTransitionResult.hasResult(intent)) return
+        // Every event, oldest first: a motorbike can flip between IN_VEHICLE and ON_BICYCLE within one result.
         val events = ActivityTransitionResult.extractResult(intent)?.transitionEvents.orEmpty()
-            .filter { it.activityType == DetectedActivity.IN_VEHICLE || it.activityType == DetectedActivity.ON_BICYCLE }
-        val last = events.maxByOrNull { it.elapsedRealTimeNanos } ?: return
-        val enter = last.transitionType == ActivityTransition.ACTIVITY_TRANSITION_ENTER
+            .sortedBy { it.elapsedRealTimeNanos }
+            .mapNotNull { e ->
+                val kind = when (e.activityType) {
+                    DetectedActivity.IN_VEHICLE -> ActivityKind.VEHICLE
+                    DetectedActivity.ON_BICYCLE -> ActivityKind.BICYCLE
+                    else -> return@mapNotNull null
+                }
+                kind to (e.transitionType == ActivityTransition.ACTIVITY_TRANSITION_ENTER)
+            }
+        if (events.isEmpty()) return
         val app = context.applicationContext as FuelTrackerApp
-        goAsyncWork(app) { app.container.tracking.onTransition(enter) }
+        goAsyncWork(app) { events.forEach { (kind, enter) -> app.container.tracking.onTransition(kind, enter) } }
     }
 }

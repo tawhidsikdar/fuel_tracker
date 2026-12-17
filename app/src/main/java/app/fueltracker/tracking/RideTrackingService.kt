@@ -18,7 +18,6 @@ import app.fueltracker.notify.NotificationIds
 import app.fueltracker.notify.NotificationText
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
-import kotlinx.coroutines.ExperimentalCoroutinesApi
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.NonCancellable
 import kotlinx.coroutines.SupervisorJob
@@ -29,25 +28,30 @@ import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.isActive
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
+import java.time.Duration
 import java.time.Instant
 
 /**
  * Tracks one ride's GPS distance as a foreground service of type location (§7). START_AUTO and START_MANUAL begin
- * a ride, STOP ends it; it also ends by itself after 5 minutes without movement. Everything after the
- * foreground call runs on one background thread, so the ride state needs no locking.
+ * a ride, STOP ends it; it also ends by itself after a stretch without movement.
+ *
+ * Every state change (commands, fixes, the idle ticker, saving, onDestroy) runs on the main thread, so the ride
+ * state is single-threaded and a command can never interleave with teardown. Saving suspends on Room's threads.
  */
 class RideTrackingService : Service() {
     private val container get() = (application as FuelTrackerApp).container
 
-    @OptIn(ExperimentalCoroutinesApi::class)
-    private val scope = CoroutineScope(SupervisorJob() + Dispatchers.Default.limitedParallelism(1))
+    /** Parent of all the service's work; tests wait for it to have no children before the next test. */
+    internal val job = SupervisorJob()
+    private val scope = CoroutineScope(job + Dispatchers.Main)
 
     private var session: RideSession? = null
     private var source: LocationSource? = null
     private var ticker: Job? = null
 
-    @Volatile private var latestStartId = 0
-    @Volatile private var destroyed = false
+    /** The newest command's id (main thread only). The service stops only on behalf of the newest command. */
+    private var latestStartId = 0
+    private var destroyed = false
 
     override fun onBind(intent: Intent?): IBinder? = null
 
@@ -56,34 +60,42 @@ class RideTrackingService : Service() {
         when (val action = intent?.action) {
             ACTION_START_AUTO, ACTION_START_MANUAL -> {
                 // Must happen at once: the service was started with startForegroundService.
-                if (enterForeground()) scope.launch { begin(auto = action == ACTION_START_AUTO) }
+                if (enterForeground(startId)) scope.launch { begin(auto = action == ACTION_START_AUTO, startId) }
             }
-            ACTION_STOP -> scope.launch { end() }
-            else -> scope.launch { if (session == null) finish() }
+            ACTION_STOP -> scope.launch { end(startId) }
+            else -> finish(startId)
         }
         return START_NOT_STICKY
     }
 
-    private fun enterForeground(): Boolean = try {
-        val type = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) ServiceInfo.FOREGROUND_SERVICE_TYPE_LOCATION else 0
-        ServiceCompat.startForeground(this, NotificationIds.TRACKING, trackingNotification(), type)
+    /**
+     * Enters the foreground, or stops at once. If startForeground throws, ActivityManager has already cleared the
+     * "must call startForeground" requirement for this start (it does so before checking the type and the
+     * background-start rules), so stopping here does not trigger the "did not call startForeground" crash.
+     * Only a SecurityException means a permission is gone; any other refusal is logged and the ride is missed.
+     */
+    private fun enterForeground(startId: Int): Boolean = try {
+        startForeground(this, trackingNotification())
         true
-    } catch (e: RuntimeException) {
-        // ForegroundServiceStartNotAllowedException (an IllegalStateException) or a SecurityException when a
-        // location permission is gone: fall back to estimating.
+    } catch (e: SecurityException) {
+        Log.w(TAG, "Location foreground service not permitted", e)
+        container.tracking.startHandled()
+        finish(startId)
+        scope.launch { container.tracking.onPermissionLost() }
+        false
+    } catch (e: RuntimeException) { // ForegroundServiceStartNotAllowedException and other refusals
         Log.w(TAG, "Could not enter the foreground", e)
-        scope.launch {
-            container.tracking.onPermissionLost()
-            finish()
-        }
+        container.tracking.startHandled()
+        finish(startId)
         false
     }
 
-    private suspend fun begin(auto: Boolean) {
+    private suspend fun begin(auto: Boolean, startId: Int) {
+        container.tracking.startHandled()
         if (session != null) return // already riding
         if (!container.permissions.trackingPermissionsGranted()) {
             container.tracking.onPermissionLost()
-            finish()
+            finish(startId)
             return
         }
         val clock = container.clock
@@ -100,28 +112,34 @@ class RideTrackingService : Service() {
             source = null
             activeState.value = null
             container.tracking.onPermissionLost()
-            finish()
+            finish(startId)
             return
         }
         // Fixes may stop coming altogether (no signal); this still ends the ride.
         ticker = scope.launch {
             while (isActive) {
                 delay(TICK_MS)
-                if (session?.stationary(clock.instant()) == true) end()
+                val current = session ?: break
+                if (current.stationary(clock.instant(), idleFor(current))) end(latestStartId)
             }
         }
     }
 
+    /** 15 minutes for an automatic ride the detector still reports (a traffic jam), else 5. */
+    private fun idleFor(s: RideSession): Duration =
+        if (s.auto && container.tracking.ridingDetected) RideSession.IDLE_DETECTED else RideSession.IDLE
+
     private suspend fun onFix(fix: LocationFix) {
         val s = session ?: return
         s.add(fix)
-        if (s.stationary(fix.time)) end()
+        if (s.stationary(fix.time, idleFor(s))) end(latestStartId)
     }
 
-    private suspend fun end() {
+    /** Ends the ride (if any) on behalf of command [startId], saves it, then stops unless something newer came in. */
+    private suspend fun end(startId: Int) {
         val s = session
         if (s == null) {
-            finish()
+            finish(startId)
             return
         }
         session = null
@@ -131,8 +149,11 @@ class RideTrackingService : Service() {
         source = null
         activeState.value = null
         val endTime = container.clock.instant()
-        withContext(NonCancellable) { save(s, endTime) }
-        finish()
+        // Also when the idle ticker ends the ride: it cancels itself above, so finish inside the same block.
+        withContext(NonCancellable) {
+            save(s, endTime)
+            finish(startId)
+        }
     }
 
     private suspend fun save(s: RideSession, endTime: Instant) {
@@ -144,10 +165,14 @@ class RideTrackingService : Service() {
         }
     }
 
-    private fun finish() {
-        if (destroyed) return // a save that outlived the service: nothing left to stop
+    /**
+     * Leaves the foreground and stops, but only if command [startId] is still the newest and no ride is running:
+     * a START that arrived while a ride was being saved keeps the service (and its new ride) alive.
+     */
+    private fun finish(startId: Int) {
+        if (destroyed || session != null || startId != latestStartId) return
         ServiceCompat.stopForeground(this, ServiceCompat.STOP_FOREGROUND_REMOVE)
-        stopSelfResult(latestStartId)
+        stopSelfResult(startId)
     }
 
     override fun onDestroy() {
@@ -200,6 +225,14 @@ class RideTrackingService : Service() {
         const val ACTION_STOP = "app.fueltracker.action.STOP"
 
         internal val activeState = MutableStateFlow<ActiveRide?>(null)
+
+        internal val defaultStartForeground: (Service, Notification) -> Unit = { service, n ->
+            val type = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) ServiceInfo.FOREGROUND_SERVICE_TYPE_LOCATION else 0
+            ServiceCompat.startForeground(service, NotificationIds.TRACKING, n, type)
+        }
+
+        /** Seam for tests: how the service enters the foreground. */
+        internal var startForeground: (Service, Notification) -> Unit = defaultStartForeground
 
         /** The ride being tracked in this process, or null. */
         val active: StateFlow<ActiveRide?> = activeState

@@ -1,5 +1,8 @@
 # Manual tests (Pixel 7)
 
+> **Run these after Task 17.** Task 17 adds the Settings entry on Home. Until then, the Distance tracking and
+> Rides screens cannot be reached from the app, so these tests cannot be run.
+
 These checks cover what unit tests cannot: real Activity Recognition, real GPS and the real notification
 shade. Run them on the owner's Pixel 7 with a debug or release build installed.
 
@@ -8,8 +11,7 @@ shade. Run them on the owner's Pixel 7 with a debug or release build installed.
 1. Install the app and finish onboarding with the bike as the vehicle.
 2. On the ride-tracking step, tap **Allow tracking** and grant everything: location **"While using the app"**,
    then **"Allow all the time"**, then **Physical activity**, then **Notifications**.
-3. Open **Settings › Distance tracking** (for now: onboarding's "Import from Fuelio" or the Settings route, then
-   "Distance tracking"). Check that:
+3. Open **Home › Settings › Distance tracking**. Check that:
    - "Track rides automatically" is on;
    - all four permission rows say **Allowed**;
    - the bike is the selected tracked vehicle.
@@ -17,11 +19,19 @@ shade. Run them on the owner's Pixel 7 with a debug or release build installed.
 5. Phone settings › Battery › keep the default (Adaptive) battery setting. Do not exempt the app; the test should
    reflect normal use.
 
-## Test 1: a 2 km ride is detected and measured within 5 %
+## How rides are compared with the trip meter
+
+The app can split one trip into several rides, for example when the detector briefly reports the end of a ride.
+For every 5 % comparison below, **add up all rides recorded between resetting the trip meter and reading it**
+(only rides whose switch is on). Call that sum D. A trip split into rides is fine, as long as D is within 5 %.
+
+## Test 1: a 2 km ride, with a short stop, is detected and measured within 5 %
 
 1. Park the bike. Reset the bike's trip meter to 0. Put the phone in a pocket or the tank bag, screen off.
    Do **not** open the app.
-2. Ride a route of at least 2 km (2–5 km is ideal) at normal speeds, without stopping for more than a minute.
+2. Ride a route of at least 2 km (2–5 km is ideal) at normal speeds. About halfway, **stop for 2–3 minutes**
+   (engine off or idling, phone still in the pocket or tank bag), and note the time you stopped and restarted.
+   Then ride on to the end.
 3. Within the first 1–2 minutes of riding, the phone should show the ongoing notification
    **"Tracking ride distance"**, with a **Stop** action. (Check it at the first safe stop or afterwards in the
    notification history; do not handle the phone while riding.)
@@ -30,13 +40,29 @@ shade. Run them on the owner's Pixel 7 with a debug or release build installed.
 5. When the tracking notification is gone, open **Rides (last 30 days)**.
 
 **Pass if all of these hold:**
+- The sum D of the rides recorded during the trip (see above) satisfies |D − T| ≤ 0.05 × T. For example, for a
+  2.0 km trip-meter reading, D must be between 1.9 and 2.1 km.
+- **Parked phase:** the 2–3 minute stop added no distance of its own. Either the ride continued through it, or it
+  was split there and both parts are listed. In both cases D stays within 5 %. If D is high, check whether the
+  ride's time range covers the stop and note it.
 - A new ride appears with today's date, a start and end time matching the ride (the end may be up to 5 minutes
   after you parked), marked **auto**, and its switch is **on** (counted).
-- Its distance D satisfies |D − T| ≤ 0.05 × T. For example, for a 2.0 km trip meter reading, D must be
-  between 1.9 and 2.1 km.
 - The tracking notification appeared during the ride and disappeared after it.
 
 Record T, D and the difference in % here: ______
+
+## Test 1b: a traffic jam does not end the ride
+
+1. Reset the trip meter and set off as in Test 1. After at least 1 km, sit still for **7–10 minutes** with the
+   engine running (a long queue, or wait at a safe spot as if in traffic). Note the times.
+2. Ride on for at least 1 km more, then park and wait for the ride to end, as in Test 1.
+
+**Pass if all of these hold:**
+- The ride continues through the wait, or resumes as a new automatic ride when you set off again. Either way,
+  the rides recorded during the trip cover both legs.
+- The sum D of those rides is within 5 % of the trip meter T.
+- No distance is added while standing still: a ride whose time range covers the wait is no longer than the
+  distance actually ridden.
 
 ## Test 2: the confirmation appears, and "Not on bike" removes the ride
 

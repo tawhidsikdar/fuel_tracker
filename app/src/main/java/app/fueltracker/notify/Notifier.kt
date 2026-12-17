@@ -34,6 +34,8 @@ object Channels {
     const val ALERTS = "alerts"
     const val REMINDERS = "reminders"
     const val TRACKING = "tracking"
+    /** Ride questions and tracking problems: they need to be seen, unlike the quiet tracking notification. */
+    const val RIDES = "rides"
 
     /** Creates the app's channels; safe to call any number of times. */
     fun ensure(context: Context) {
@@ -42,6 +44,7 @@ object Channels {
         manager.createNotificationChannel(NotificationChannel(ALERTS, "Alerts", NotificationManager.IMPORTANCE_DEFAULT))
         manager.createNotificationChannel(NotificationChannel(REMINDERS, "Reminders", NotificationManager.IMPORTANCE_DEFAULT))
         manager.createNotificationChannel(NotificationChannel(TRACKING, "Ride tracking", NotificationManager.IMPORTANCE_LOW))
+        manager.createNotificationChannel(NotificationChannel(RIDES, "Rides", NotificationManager.IMPORTANCE_DEFAULT))
     }
 }
 
@@ -83,13 +86,13 @@ class AndroidNotifier(private val context: Context) : Notifier {
             PendingIntent.FLAG_IMMUTABLE or PendingIntent.FLAG_UPDATE_CURRENT,
         )
         post(
-            NotificationIds.RIDE_CONFIRM, Channels.TRACKING, "Ride recorded", NotificationText.rideConfirm(ride.km, vehicleName),
+            NotificationIds.RIDE_CONFIRM, Channels.RIDES, "Ride recorded", NotificationText.rideConfirm(ride.km, vehicleName),
             Notification.Action.Builder(null, "Not on bike", notOnBike).build(),
         )
     }
 
     override fun permissionLost() = post(
-        NotificationIds.PERMISSION_LOST, Channels.TRACKING, "Ride tracking paused", NotificationText.PERMISSION_LOST,
+        NotificationIds.PERMISSION_LOST, Channels.RIDES, "Ride tracking paused", NotificationText.PERMISSION_LOST,
         open = PendingIntent.getActivity(
             context, NotificationIds.PERMISSION_LOST,
             Intent(Settings.ACTION_APPLICATION_DETAILS_SETTINGS, Uri.fromParts("package", context.packageName, null))

@@ -1,6 +1,7 @@
 package app.fueltracker.tracking
 
 import android.content.Context
+import android.content.Intent
 import android.util.Log
 import androidx.core.content.ContextCompat
 import app.fueltracker.AppContainer
@@ -16,6 +17,9 @@ import kotlinx.coroutines.sync.withLock
  */
 class TrackingController(private val context: Context, private val c: AppContainer) {
     private val lock = Mutex()
+
+    /** Seam for tests: how the ride service is started. */
+    internal var startForegroundService: (Context, Intent) -> Unit = { ctx, i -> ContextCompat.startForegroundService(ctx, i) }
 
     private fun now() = c.clock.instant()
 
@@ -63,13 +67,29 @@ class TrackingController(private val context: Context, private val c: AppContain
         }
     }
 
-    /** An activity transition: ENTER starts an automatic ride unless one is running; EXIT ends only an automatic one. */
-    suspend fun onTransition(enter: Boolean) {
-        if (!c.prefs.data.first().trackingEnabled) return
-        val active = RideTrackingService.active.value
+    private val transitionLock = Mutex()
+    private val entered = mutableSetOf<ActivityKind>()
+
+    /** A start sent to the service that it has not yet turned into a ride (null when none is pending). */
+    @Volatile private var requested: ActiveRide? = null
+
+    /** Whether Activity Recognition still says we are in a vehicle or on a (motor)bike. */
+    @Volatile var ridingDetected: Boolean = false
+        private set
+
+    /**
+     * One activity transition (§7). Motorbikes flip between IN_VEHICLE and ON_BICYCLE, so the entered types are
+     * tracked: ENTER of either starts an automatic ride unless one is running or starting, and an automatic ride
+     * ends only when neither type is still entered. Events are applied in the order given.
+     */
+    suspend fun onTransition(kind: ActivityKind, enter: Boolean) = transitionLock.withLock {
+        if (enter) entered += kind else entered -= kind
+        ridingDetected = entered.isNotEmpty()
+        if (!c.prefs.data.first().trackingEnabled) return@withLock
+        val ride = RideTrackingService.active.value ?: requested
         if (enter) {
-            if (active == null) startRide(auto = true)
-        } else if (active?.auto == true) {
+            if (ride == null) startRide(auto = true)
+        } else if (entered.isEmpty() && ride?.auto == true) {
             stopRide()
         }
     }
@@ -77,7 +97,7 @@ class TrackingController(private val context: Context, private val c: AppContain
     /** "Start ride now". Only while tracking is on, so the ride falls inside a tracking period. */
     suspend fun startManualRide(): Boolean {
         if (!c.prefs.data.first().trackingEnabled) return false
-        if (RideTrackingService.active.value != null) return true
+        if (RideTrackingService.active.value != null || requested != null) return true
         return startRide(auto = false)
     }
 
@@ -88,22 +108,34 @@ class TrackingController(private val context: Context, private val c: AppContain
         }
         val action = if (auto) RideTrackingService.ACTION_START_AUTO else RideTrackingService.ACTION_START_MANUAL
         return try {
-            ContextCompat.startForegroundService(context, RideTrackingService.intent(context, action))
+            requested = ActiveRide(auto, now())
+            startForegroundService(context, RideTrackingService.intent(context, action))
             true
-        } catch (e: IllegalStateException) { // ForegroundServiceStartNotAllowedException is one
-            Log.w(TAG, "Could not start ride tracking", e)
+        } catch (e: SecurityException) {
+            // A permission the location service type needs is gone: estimate instead, and say so.
+            requested = null
+            Log.w(TAG, "Ride tracking not permitted", e)
             onPermissionLost()
             false
-        } catch (e: SecurityException) {
-            Log.w(TAG, "Could not start ride tracking", e)
-            onPermissionLost()
+        } catch (e: IllegalStateException) {
+            // ForegroundServiceStartNotAllowedException is one: the system refused this start, nothing is revoked.
+            // Tracking stays on; this ride is missed and the next transition tries again.
+            requested = null
+            Log.w(TAG, "Ride tracking start refused", e)
             false
         }
     }
 
-    /** Ends the running ride, if any; the service saves it. */
+    /** The service took over a requested start, or gave it up. */
+    internal fun startHandled() { requested = null }
+
+    /**
+     * Ends the running ride, if any; the service saves it. Also sent when a start was requested but the service
+     * has not begun the ride yet: the service handles a STOP without a ride by just stopping.
+     */
     fun stopRide() {
-        if (RideTrackingService.active.value == null) return
+        if (RideTrackingService.active.value == null && requested == null) return
+        requested = null
         try {
             context.startService(RideTrackingService.intent(context, RideTrackingService.ACTION_STOP))
         } catch (e: IllegalStateException) {
@@ -115,3 +147,6 @@ class TrackingController(private val context: Context, private val c: AppContain
         const val TAG = "TrackingController"
     }
 }
+
+/** The Activity Recognition types that count as riding. */
+enum class ActivityKind { VEHICLE, BICYCLE }

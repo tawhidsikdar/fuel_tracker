@@ -11,9 +11,10 @@ data class ActiveRide(val auto: Boolean, val start: Instant)
 /**
  * Distance plus the no-movement rule for one ride. Not thread-safe: the service feeds it from one thread.
  *
- * "No movement" means the ride is at least [IDLE] old and every fix accepted in the last [IDLE] lies within
- * [IDLE_RADIUS_M] of the latest accepted fix. With no accepted fix at all in that window (no usable GPS), the
- * ride also counts as stopped, so GPS never runs on indefinitely.
+ * "No movement" for a given idle time means the ride is at least that old and every fix accepted within it lies
+ * within [IDLE_RADIUS_M] of the latest accepted fix. With no accepted fix at all in that window (no usable GPS),
+ * the ride also counts as stopped, so GPS never runs on indefinitely. The service picks the idle time:
+ * [IDLE_DETECTED] while Activity Recognition still says we are riding (a traffic jam), else [IDLE].
  */
 class RideSession(val auto: Boolean, val start: Instant) {
     private val distance = RideDistance()
@@ -25,16 +26,20 @@ class RideSession(val auto: Boolean, val start: Instant) {
         if (distance.add(fix)) recent.addLast(fix)
     }
 
-    fun stationary(now: Instant): Boolean {
-        if (Duration.between(start, now) < IDLE) return false
-        val from = now.minus(IDLE)
-        while (recent.isNotEmpty() && recent.first().time < from) recent.removeFirst()
-        val latest = recent.lastOrNull() ?: return true
-        return recent.all { RideDistance.haversineKm(it.lat, it.lon, latest.lat, latest.lon) * 1000.0 <= IDLE_RADIUS_M }
+    fun stationary(now: Instant, idle: Duration = IDLE): Boolean {
+        if (Duration.between(start, now) < idle) return false
+        // Keep the longest window, so switching between idle times never loses a fix.
+        val keepFrom = now.minus(maxOf(idle, IDLE_DETECTED))
+        while (recent.isNotEmpty() && recent.first().time < keepFrom) recent.removeFirst()
+        val from = now.minus(idle)
+        val window = recent.filter { it.time >= from }
+        val latest = window.lastOrNull() ?: return true
+        return window.all { RideDistance.haversineKm(it.lat, it.lon, latest.lat, latest.lon) * 1000.0 <= IDLE_RADIUS_M }
     }
 
     companion object {
         val IDLE: Duration = Duration.ofMinutes(5)
+        val IDLE_DETECTED: Duration = Duration.ofMinutes(15)
         const val IDLE_RADIUS_M = 50.0
     }
 }
