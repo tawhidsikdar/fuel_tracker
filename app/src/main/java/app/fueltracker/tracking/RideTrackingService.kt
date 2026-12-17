@@ -80,8 +80,9 @@ class RideTrackingService : Service() {
     } catch (e: SecurityException) {
         Log.w(TAG, "Location foreground service not permitted", e)
         container.tracking.startHandled()
+        // On the app scope: finish() leads to onDestroy, which cancels this service's scope.
+        (application as FuelTrackerApp).appScope.launch { container.tracking.onPermissionLost() }
         finish(startId)
-        scope.launch { container.tracking.onPermissionLost() }
         false
     } catch (e: RuntimeException) { // ForegroundServiceStartNotAllowedException and other refusals
         Log.w(TAG, "Could not enter the foreground", e)
@@ -125,9 +126,9 @@ class RideTrackingService : Service() {
         }
     }
 
-    /** 15 minutes for an automatic ride the detector still reports (a traffic jam), else 5. */
-    private fun idleFor(s: RideSession): Duration =
-        if (s.auto && container.tracking.ridingDetected) RideSession.IDLE_DETECTED else RideSession.IDLE
+    /** 10 minutes for an automatic ride the detector still reports (a traffic jam), else 5. */
+    private suspend fun idleFor(s: RideSession): Duration =
+        if (s.auto && container.tracking.ridingDetected()) RideSession.IDLE_DETECTED else RideSession.IDLE
 
     private suspend fun onFix(fix: LocationFix) {
         val s = session ?: return

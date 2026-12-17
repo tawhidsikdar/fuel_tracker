@@ -39,7 +39,7 @@ class RideSession(val auto: Boolean, val start: Instant) {
 
     companion object {
         val IDLE: Duration = Duration.ofMinutes(5)
-        val IDLE_DETECTED: Duration = Duration.ofMinutes(15)
+        val IDLE_DETECTED: Duration = Duration.ofMinutes(10)
         const val IDLE_RADIUS_M = 50.0
     }
 }

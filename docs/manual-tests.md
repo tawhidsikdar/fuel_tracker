@@ -36,7 +36,10 @@ For every 5 % comparison below, **add up all rides recorded between resetting th
    **"Tracking ride distance"**, with a **Stop** action. (Check it at the first safe stop or afterwards in the
    notification history; do not handle the phone while riding.)
 4. At the end, park and switch off. Read the trip meter (call it T km). Wait. The ride ends by itself when the
-   detector reports you left the vehicle, or at the latest 5 minutes after the bike stops moving.
+   detector reports you left the vehicle. If the detector still thinks you are riding, an automatic ride waits
+   up to **10 minutes** without movement before it ends (so a traffic jam does not split it); a manual ride, or
+   an automatic one the detector has already ended, ends 5 minutes after the bike stops moving. Allow up to
+   10 minutes.
 5. When the tracking notification is gone, open **Rides (last 30 days)**.
 
 **Pass if all of these hold:**
@@ -45,8 +48,8 @@ For every 5 % comparison below, **add up all rides recorded between resetting th
 - **Parked phase:** the 2–3 minute stop added no distance of its own. Either the ride continued through it, or it
   was split there and both parts are listed. In both cases D stays within 5 %. If D is high, check whether the
   ride's time range covers the stop and note it.
-- A new ride appears with today's date, a start and end time matching the ride (the end may be up to 5 minutes
-  after you parked), marked **auto**, and its switch is **on** (counted).
+- A new ride appears with today's date, a start and end time matching the ride (the end may be up to 10 minutes
+  after you parked, see step 4), marked **auto**, and its switch is **on** (counted).
 - The tracking notification appeared during the ride and disappeared after it.
 
 Record T, D and the difference in % here: ______
@@ -58,8 +61,11 @@ Record T, D and the difference in % here: ______
 2. Ride on for at least 1 km more, then park and wait for the ride to end, as in Test 1.
 
 **Pass if all of these hold:**
-- The ride continues through the wait, or resumes as a new automatic ride when you set off again. Either way,
-  the rides recorded during the trip cover both legs.
+- If the standstill was **under 10 minutes**, the ride must **continue** through it: one ride covers both legs,
+  and no ride ends during the wait (check that the "Tracking ride distance" notification stays up). An
+  automatic ride only ends after 10 minutes without movement while the phone still detects riding.
+- If the standstill reached 10 minutes, the ride may end during the wait; it must then resume as a new automatic
+  ride when you set off again, so the rides recorded during the trip still cover both legs.
 - The sum D of those rides is within 5 % of the trip meter T.
 - No distance is added while standing still: a ride whose time range covers the wait is no longer than the
   distance actually ridden.

@@ -9,6 +9,7 @@ import androidx.datastore.preferences.core.doublePreferencesKey
 import androidx.datastore.preferences.core.edit
 import androidx.datastore.preferences.core.longPreferencesKey
 import androidx.datastore.preferences.core.stringPreferencesKey
+import androidx.datastore.preferences.core.stringSetPreferencesKey
 import androidx.datastore.preferences.preferencesDataStoreFile
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
@@ -39,6 +40,11 @@ data class PrefsData(
     val onboardingDone: Boolean = false,
     /** Set once the "tracking paused" notice is sent; cleared when the permissions are granted again. */
     val permissionLostNotified: Boolean = false,
+    /**
+     * Activity Recognition types (IN_VEHICLE, ON_BICYCLE as ActivityKind names) currently entered. Stored, because
+     * each transition broadcast may arrive in a new process. Not part of backups.
+     */
+    val enteredActivities: Set<String> = emptySet(),
 )
 
 class Prefs(context: Context, fileName: String = "settings") {
@@ -63,6 +69,7 @@ class Prefs(context: Context, fileName: String = "settings") {
         val currency = stringPreferencesKey("currency")
         val onboardingDone = booleanPreferencesKey("onboardingDone")
         val permissionLostNotified = booleanPreferencesKey("permissionLostNotified")
+        val enteredActivities = stringSetPreferencesKey("enteredActivities")
     }
 
     private inline fun <reified E : Enum<E>> Preferences.enumOr(key: Preferences.Key<String>, default: E): E =
@@ -86,6 +93,7 @@ class Prefs(context: Context, fileName: String = "settings") {
             currency = p[K.currency] ?: d.currency,
             onboardingDone = p[K.onboardingDone] ?: d.onboardingDone,
             permissionLostNotified = p[K.permissionLostNotified] ?: d.permissionLostNotified,
+            enteredActivities = p[K.enteredActivities] ?: d.enteredActivities,
         )
     }
 
@@ -109,9 +117,21 @@ class Prefs(context: Context, fileName: String = "settings") {
     suspend fun setOnboardingDone(v: Boolean) = set(K.onboardingDone, v)
     suspend fun setPermissionLostNotified(v: Boolean) = set(K.permissionLostNotified, v)
 
+    /** Applies [change] to the stored entered set atomically and returns the new set. */
+    suspend fun updateEnteredActivities(change: (Set<String>) -> Set<String>): Set<String> {
+        var result = emptySet<String>()
+        store.edit { p ->
+            result = change(p[K.enteredActivities] ?: emptySet())
+            if (result.isEmpty()) p.remove(K.enteredActivities) else p[K.enteredActivities] = result
+        }
+        return result
+    }
+
     /** Every stored key as a string; keys that were never set (null ids) are omitted. */
     suspend fun asMap(): Map<String, String> =
-        store.data.first().asMap().entries.associate { (k, v) -> k.name to v.toString() }
+        store.data.first().asMap().entries
+            .filter { (k, _) -> k.name != K.enteredActivities.name } // device state, not a setting
+            .associate { (k, v) -> k.name to v.toString() }
 
     /** Replaces all settings with [map]. Unknown keys and unparseable values are ignored. */
     suspend fun restore(map: Map<String, String>) {

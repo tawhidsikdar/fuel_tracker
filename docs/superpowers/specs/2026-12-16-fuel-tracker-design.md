@@ -290,7 +290,7 @@ so they can be edited or stopped together.
   When an IN_VEHICLE ENTER is received, start tracking. Motorbikes are
   sometimes classified as ON_BICYCLE, so that also starts tracking (builder's
   call: the ride confirmation below filters out real bicycle trips). When the
-  matching EXIT is received, or there has been no movement for 5 minutes, stop.
+  matching EXIT is received (no tracked activity type still entered), stop. With no movement, a manual ride (or an automatic ride after every type has exited) stops after 5 minutes; an automatic ride whose activity is still entered stops after 10 minutes (owner's choice, for traffic stops).
 - **Which vehicle:** rides belong to the **tracked vehicle**, a setting under
   Distance tracking. It defaults to the first vehicle (the bike).
 - **Ride confirmation (owner's decision):** the phone can't tell a bus or car

@@ -24,15 +24,20 @@ class TrackingController(private val context: Context, private val c: AppContain
     private fun now() = c.clock.instant()
 
     /** On app start, after boot or an update, after onboarding and in the daily check. */
-    suspend fun reconcile() = lock.withLock { reconcileLocked() }
+    /**
+     * [freshRegistration] after a reboot, an app update or switching tracking on: the old registration is gone,
+     * so the stored entered types are stale; Activity Recognition reports the current state again.
+     */
+    suspend fun reconcile(freshRegistration: Boolean = false) = lock.withLock { reconcileLocked(freshRegistration) }
 
-    private suspend fun reconcileLocked() {
+    private suspend fun reconcileLocked(freshRegistration: Boolean) {
         val p = c.prefs.data.first()
         if (!p.trackingEnabled) return
         if (!c.permissions.trackingPermissionsGranted()) {
             permissionLostLocked()
             return
         }
+        if (freshRegistration) forgetEnteredActivities()
         c.transitions.register()
         if (c.repository.trackingPeriods().first().none { it.end == null }) {
             c.repository.saveTrackingPeriod(TrackingPeriod(now(), null))
@@ -45,10 +50,11 @@ class TrackingController(private val context: Context, private val c: AppContain
         if (on) {
             if (!c.permissions.trackingPermissionsGranted()) return@withLock false
             c.prefs.setTrackingEnabled(true)
-            reconcileLocked()
+            reconcileLocked(freshRegistration = true)
         } else {
             c.prefs.setTrackingEnabled(false)
             c.transitions.unregister()
+            forgetEnteredActivities()
             stopRide()
             c.repository.closeOpenTrackingPeriod(now())
         }
@@ -60,6 +66,8 @@ class TrackingController(private val context: Context, private val c: AppContain
 
     private suspend fun permissionLostLocked() {
         c.repository.closeOpenTrackingPeriod(now())
+        forgetEnteredActivities() // transitions no longer arrive
+
         val p = c.prefs.data.first()
         if (p.trackingEnabled && !p.permissionLostNotified) {
             c.notifier.permissionLost()
@@ -68,14 +76,15 @@ class TrackingController(private val context: Context, private val c: AppContain
     }
 
     private val transitionLock = Mutex()
-    private val entered = mutableSetOf<ActivityKind>()
 
     /** A start sent to the service that it has not yet turned into a ride (null when none is pending). */
     @Volatile private var requested: ActiveRide? = null
 
     /** Whether Activity Recognition still says we are in a vehicle or on a (motor)bike. */
-    @Volatile var ridingDetected: Boolean = false
-        private set
+    /** Whether Activity Recognition still says we are in a vehicle or on a (motor)bike (stored, see Prefs). */
+    suspend fun ridingDetected(): Boolean = c.prefs.data.first().enteredActivities.isNotEmpty()
+
+    private suspend fun forgetEnteredActivities() { c.prefs.updateEnteredActivities { emptySet() } }
 
     /**
      * One activity transition (§7). Motorbikes flip between IN_VEHICLE and ON_BICYCLE, so the entered types are
@@ -83,8 +92,7 @@ class TrackingController(private val context: Context, private val c: AppContain
      * ends only when neither type is still entered. Events are applied in the order given.
      */
     suspend fun onTransition(kind: ActivityKind, enter: Boolean) = transitionLock.withLock {
-        if (enter) entered += kind else entered -= kind
-        ridingDetected = entered.isNotEmpty()
+        val entered = c.prefs.updateEnteredActivities { if (enter) it + kind.name else it - kind.name }
         if (!c.prefs.data.first().trackingEnabled) return@withLock
         val ride = RideTrackingService.active.value ?: requested
         if (enter) {

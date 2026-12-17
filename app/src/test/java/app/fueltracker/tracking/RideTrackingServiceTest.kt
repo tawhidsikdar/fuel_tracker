@@ -408,6 +408,57 @@ class RideTrackingServiceTest {
         assertThat(c.repository.trackingPeriods().first().none { it.end == null }).isTrue()
     }
 
+    @Test
+    fun theFallbackCompletesEvenWhenTheStoppedServiceIsDestroyedAtOnce(): Unit = runBlocking {
+        RideTrackingService.startForeground = { _, _ -> throw SecurityException("no location") }
+        startService(RideTrackingService.ACTION_START_AUTO)
+        // On a device, stopSelf leads straight to onDestroy, which cancels the service's coroutines.
+        service!!.destroy()
+        service = null
+        await(message = "fallback") { notifier.permissionLostCount == 1 }
+        await(message = "period closed") { runBlocking { c.repository.trackingPeriods().first().none { it.end == null } } }
+    }
+
+    @Test
+    fun enteredActivityTypesSurviveANewProcess(): Unit = runBlocking {
+        c.tracking.onTransition(ActivityKind.BICYCLE, enter = true)
+        c.tracking.onTransition(ActivityKind.VEHICLE, enter = true)
+        RideTrackingService.activeState.value = ActiveRide(auto = true, start = t0)
+        shadowOf(app).clearStartedServices()
+
+        // A fresh process: a new controller over the same stored settings.
+        val fresh = TrackingController(app, c)
+        assertThat(fresh.ridingDetected()).isTrue() // so an auto ride still gets the 10-minute jam rule
+        fresh.onTransition(ActivityKind.VEHICLE, enter = false)
+        assertThat(shadowOf(app).nextStartedService).isNull() // still on the "bicycle": the ride goes on
+        assertThat(fresh.ridingDetected()).isTrue()
+        fresh.onTransition(ActivityKind.BICYCLE, enter = false)
+        assertThat(shadowOf(app).nextStartedService.action).isEqualTo(RideTrackingService.ACTION_STOP)
+        assertThat(fresh.ridingDetected()).isFalse()
+    }
+
+    @Test
+    fun switchingOffOrLosingPermissionForgetsTheEnteredTypes(): Unit = runBlocking {
+        c.tracking.onTransition(ActivityKind.VEHICLE, enter = true)
+        c.tracking.setEnabled(false)
+        assertThat(c.tracking.ridingDetected()).isFalse()
+
+        c.tracking.setEnabled(true)
+        c.tracking.onTransition(ActivityKind.BICYCLE, enter = true)
+        assertThat(c.tracking.ridingDetected()).isTrue()
+        granted = false
+        c.tracking.reconcile()
+        assertThat(c.tracking.ridingDetected()).isFalse()
+    }
+
+    @Test
+    fun aFreshRegistrationForgetsTheEnteredTypes(): Unit = runBlocking {
+        c.tracking.onTransition(ActivityKind.VEHICLE, enter = true)
+        c.tracking.reconcile(freshRegistration = true) // after a reboot or update: Activity Recognition re-reports
+        assertThat(c.tracking.ridingDetected()).isFalse()
+        assertThat(transitions.registered).isTrue()
+    }
+
     /** Stationary at the end of [rideTwoMinutesNorth] from 125 s up to [untilSec]. */
     private fun standStill(fromSec: Long, untilSec: Long): Long {
         var sec = fromSec
@@ -416,17 +467,17 @@ class RideTrackingServiceTest {
     }
 
     @Test
-    fun anAutoRideWhileStillInVehicleWaitsFifteenMinutesBeforeStopping(): Unit = runBlocking {
+    fun anAutoRideWhileStillInVehicleWaitsTenMinutesBeforeStopping(): Unit = runBlocking {
         c.tracking.onTransition(ActivityKind.VEHICLE, enter = true) // the detector says we are riding
         val s = startService(RideTrackingService.ACTION_START_AUTO)
         rideTwoMinutesNorth()
-        val sec = standStill(125, 120 + 14 * 60 + 55) // a 14 m 55 s traffic jam
+        val sec = standStill(125, 120 + 9 * 60 + 55) // a 9 m 55 s traffic jam: the ride goes on
         Thread.sleep(200)
         org.robolectric.shadows.ShadowLooper.idleMainLooper()
         assertThat(rides()).hasSize(1)
         assertThat(RideTrackingService.active.value).isNotNull()
-        standStill(sec, 120 + 15 * 60 + 5)
-        await(message = "auto stop after 15 minutes") { runBlocking { rides().size == 2 } }
+        standStill(sec, 120 + 10 * 60 + 5)
+        await(message = "auto stop after 10 minutes") { runBlocking { rides().size == 2 } }
         await(message = "service stopped") { shadowOf(s).isStoppedBySelf }
     }
 
