@@ -48,7 +48,10 @@ object OdometerEstimator {
         return (recent.maxOf { it.km } - recent.minOf { it.km }) / spanDays
     }
 
-    /** Ratio of real odometer distance to GPS distance over the last 5 fully tracked gaps, clamped to 0.85..1.15. */
+    /**
+     * Ratio of real odometer distance to GPS distance over the last 5 fully tracked gaps, clamped to 0.85..1.15.
+     * A ride crossing a gap edge counts for its share of time inside the gap.
+     */
     fun calibration(readings: List<OdometerReading>, rides: List<Ride>, periods: List<TrackingPeriod>): Double {
         val counted = rides.filter { it.counted }
         val gaps = readings.sortedWith(compareBy<OdometerReading> { it.time }.thenBy { it.km })
@@ -56,7 +59,7 @@ object OdometerEstimator {
             .mapNotNull { (a, b) ->
                 val actual = b.km - a.km
                 if (actual <= 0.0 || !covered(a.time, b.time, periods)) return@mapNotNull null
-                val gps = counted.filter { it.start >= a.time && it.end <= b.time }.sumOf { it.km }
+                val gps = counted.sumOf { it.km * fractionWithin(it, a.time, b.time) }
                 if (gps <= 0.0) null else actual to gps
             }
             .takeLast(CALIBRATION_GAPS)
@@ -73,9 +76,10 @@ object OdometerEstimator {
     ): OdometerEstimate? {
         val baseline = readings.maxWithOrNull(compareBy<OdometerReading> { it.time }.thenBy { it.km }) ?: return null
         val factor = calibration(readings, rides, periods)
+        // A ride that was running when the baseline reading was taken counts only for its part after it.
         val gpsKm = factor * rides
-            .filter { it.counted && it.start >= baseline.time && it.start <= now }
-            .sumOf { it.km }
+            .filter { it.counted && it.start <= now }
+            .sumOf { it.km * fractionWithin(it, baseline.time, Instant.MAX) }
         val avg = avgDailyKm(readings, now)
 
         val today = now.atZone(zone).toLocalDate()
@@ -102,6 +106,19 @@ object OdometerEstimator {
     fun drivenSinceRefuel(estimateKm: Double, fillUps: List<FillUp>): Double? {
         val ref = fillUps.maxWithOrNull(compareBy<FillUp> { it.odometerKm }.thenBy { it.time }) ?: return null
         return maxOf(0.0, estimateKm - ref.odometerKm)
+    }
+
+    /**
+     * The share of [ride] that falls within [from]..[to], assuming an even speed: 1 when it lies wholly inside,
+     * 0 when wholly outside. A ride without duration counts wholly if it starts inside, else not at all.
+     */
+    internal fun fractionWithin(ride: Ride, from: Instant, to: Instant): Double {
+        val total = Duration.between(ride.start, ride.end).toMillis()
+        if (total <= 0) return if (ride.start >= from && ride.start <= to) 1.0 else 0.0
+        val start = maxOf(ride.start, from)
+        val end = minOf(ride.end, to)
+        if (end <= start) return 0.0
+        return Duration.between(start, end).toMillis().toDouble() / total
     }
 
     private fun covered(from: Instant, to: Instant, periods: List<TrackingPeriod>): Boolean {

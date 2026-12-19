@@ -179,11 +179,23 @@ class OdometerEstimatorTest {
         val rides = listOf(
             ride(at(2026, 3, 2), at(2026, 3, 2, 1), 100.0),
             ride(at(2026, 3, 3), at(2026, 3, 3, 1), 500.0, counted = false),
-            ride(at(2026, 3, 9, 23), at(2026, 3, 10, 1), 500.0), // ends after b
-            ride(at(2026, 2, 28), at(2026, 3, 1, 1), 500.0), // starts before a
+            ride(at(2026, 3, 10, 0, 30), at(2026, 3, 10, 1), 500.0), // after b
+            ride(at(2026, 2, 28), at(2026, 2, 28, 23), 500.0), // before a
         )
         val p = listOf(period(at(2026, 2, 1), null))
         assertThat(OdometerEstimator.calibration(r, rides, p)).isWithin(1e-9).of(1.05)
+    }
+
+    @Test fun calibrationProRatesRidesStraddlingGapEdges() {
+        // Gap Mar 1 00:00 .. Mar 10 00:00, 121 km on the odometer.
+        val r = listOf(reading(at(2026, 3, 1), 1000.0), reading(at(2026, 3, 10), 1121.0))
+        val rides = listOf(
+            ride(at(2026, 3, 2), at(2026, 3, 2, 1), 80.0),
+            ride(at(2026, 3, 9, 23), at(2026, 3, 10, 1), 40.0), // half inside: 20
+            ride(at(2026, 2, 28, 23), at(2026, 3, 1, 1), 20.0), // half inside: 10
+        )
+        val p = listOf(period(at(2026, 2, 1), null))
+        assertThat(OdometerEstimator.calibration(r, rides, p)).isWithin(1e-9).of(1.1)
     }
 
     @Test fun calibrationSkipsNonPositiveActual() {
@@ -230,6 +242,20 @@ class OdometerEstimatorTest {
         assertThat(e.estimatedKm).isEqualTo(0.0)
         assertThat(e.calibration).isEqualTo(1.0)
         assertThat(e.avgDailyKm).isNull()
+    }
+
+    @Test fun estimateProRatesARideStraddlingTheBaseline() {
+        // Fill-up logged at 09:00 in the middle of a 08:00-10:00 ride of 40 km: only the 20 km after it count.
+        val baseline = at(2026, 3, 10, 9)
+        val r = listOf(reading(baseline, 1000.0))
+        val rides = listOf(
+            ride(at(2026, 3, 10, 8), at(2026, 3, 10, 10), 40.0),
+            ride(at(2026, 3, 10, 6), at(2026, 3, 10, 9), 30.0), // ends exactly at baseline: nothing after it
+            ride(at(2026, 3, 10, 7), at(2026, 3, 10, 7), 5.0), // zero length, before baseline
+        )
+        val e = OdometerEstimator.estimate(r, rides, emptyList(), at(2026, 3, 10, 18), zone)!!
+        assertThat(e.gpsKm).isWithin(1e-9).of(20.0)
+        assertThat(e.km).isWithin(1e-9).of(1020.0)
     }
 
     @Test fun estimateAppliesCalibrationToGps() {
