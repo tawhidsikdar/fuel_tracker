@@ -192,4 +192,42 @@ class ChecksTest {
         assertThat(notifier.fuelLows).hasSize(1)
         assertThat(notifier.reminders).hasSize(1)
     }
+
+    // --- Repeating costs never resurrect or duplicate (final review I1) ---
+
+    private suspend fun monthlyInsurance(): Long =
+        repo.saveCost(Cost(0, vehicleId, LocalDate.of(2026, 9, 16), 1, "Insurance", 40.0, null, null, 1, null))
+
+    private suspend fun copies() = repo.costs(vehicleId).first().filter { it.repeatOriginId != null }
+
+    @Test
+    fun deletedCopyIsNotRegenerated(): Unit = runBlocking {
+        monthlyInsurance()
+        run()
+        repo.deleteCost(copies().first { it.date == LocalDate.of(2026, 11, 16) }.id)
+        run()
+        assertThat(copies().map { it.date }).containsExactly(LocalDate.of(2026, 10, 16), LocalDate.of(2026, 12, 16))
+    }
+
+    @Test
+    fun editedCopyDateDoesNotLeaveASlotToFill(): Unit = runBlocking {
+        monthlyInsurance()
+        run()
+        val copy = copies().first { it.date == LocalDate.of(2026, 10, 16) }
+        repo.saveCost(copy.copy(date = LocalDate.of(2026, 10, 20)))
+        run()
+        assertThat(copies().map { it.date })
+            .containsExactly(LocalDate.of(2026, 10, 20), LocalDate.of(2026, 11, 16), LocalDate.of(2026, 12, 16))
+    }
+
+    @Test
+    fun editingTheOriginDateDoesNotStartANewSeries(): Unit = runBlocking {
+        val id = monthlyInsurance()
+        run()
+        val origin = repo.costs(vehicleId).first().single { it.id == id }
+        assertThat(origin.repeatGeneratedThrough).isEqualTo(LocalDate.of(2026, 12, 16))
+        repo.saveCost(origin.copy(date = LocalDate.of(2026, 6, 2)))
+        run()
+        assertThat(copies()).hasSize(3)
+    }
 }

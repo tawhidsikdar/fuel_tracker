@@ -33,6 +33,7 @@ import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
 import kotlinx.coroutines.withContext
+import java.time.Clock
 import java.time.LocalDate
 import java.time.format.DateTimeFormatter
 import java.util.Locale
@@ -85,6 +86,7 @@ class ImportViewModel(
     private val work: CoroutineDispatcher = Dispatchers.Default,
     /** The Fuelio parser; a seam for tests. */
     private val parse: (String) -> FuelioParseResult = FuelioCsv::parse,
+    private val clock: Clock = Clock.systemDefaultZone(),
 ) : ViewModel() {
     private val _state = MutableStateFlow<ImportState>(ImportState.Idle)
     val state: StateFlow<ImportState> = _state
@@ -211,7 +213,7 @@ class ImportViewModel(
                 } else {
                     Units.toKm(item.startOdometer.toOdometer()!!, distanceUnit)
                 }
-                repo.applyImport(plan, startKm, plan.lastOilChange.takeIf { item.setOilChange })
+                repo.applyImport(plan, startKm, plan.lastOilChange.takeIf { item.setOilChange }, LocalDate.now(clock))
             }
             val first = ids.first()
             if (activeVehicle(before, p.selectedVehicleId) == null) prefs.setSelectedVehicleId(first)
@@ -240,7 +242,7 @@ class ImportViewModel(
         val Factory = viewModelFactory {
             initializer {
                 val c = (this[APPLICATION_KEY] as FuelTrackerApp).container
-                ImportViewModel(c.repository, c.prefs)
+                ImportViewModel(c.repository, c.prefs, clock = c.clock)
             }
         }
     }

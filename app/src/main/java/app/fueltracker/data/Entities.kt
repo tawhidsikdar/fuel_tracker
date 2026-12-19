@@ -49,11 +49,14 @@ data class CostCategoryEntity(
     val reminderKind: ReminderKind?,
 )
 
-/** No foreign key to the category: categories are hidden, never deleted. */
+/**
+ * No foreign key to the category: categories are hidden, never deleted. At most one repeat copy per
+ * (origin, date); plain costs have a null origin and are not limited.
+ */
 @Entity(
     tableName = "cost",
     foreignKeys = [ForeignKey(VehicleEntity::class, ["id"], ["vehicleId"], onDelete = ForeignKey.CASCADE)],
-    indices = [Index("vehicleId")],
+    indices = [Index("vehicleId"), Index(value = ["repeatOriginId", "date"], unique = true)],
 )
 data class CostEntity(
     @PrimaryKey(autoGenerate = true) val id: Long,
@@ -66,6 +69,7 @@ data class CostEntity(
     val note: String?,
     val repeatEveryMonths: Int?,
     val repeatOriginId: Long?,
+    val repeatGeneratedThrough: LocalDate? = null,
 )
 
 @Entity(

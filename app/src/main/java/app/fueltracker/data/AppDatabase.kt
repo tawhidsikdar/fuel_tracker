@@ -38,7 +38,7 @@ class Converters {
         VehicleEntity::class, FillUpEntity::class, CostCategoryEntity::class, CostEntity::class,
         ReminderEntity::class, RideEntity::class, TrackingPeriodEntity::class,
     ],
-    version = 2,
+    version = 3,
     exportSchema = true,
 )
 @TypeConverters(Converters::class)
@@ -54,7 +54,7 @@ abstract class AppDatabase : RoomDatabase() {
     companion object {
         fun create(context: Context): AppDatabase =
             Room.databaseBuilder(context.applicationContext, AppDatabase::class.java, "fueltracker.db")
-                .addMigrations(MIGRATION_1_2)
+                .addMigrations(*MIGRATIONS)
                 .build()
 
         /** Adds the optional vehicle colour. */
@@ -63,6 +63,30 @@ abstract class AppDatabase : RoomDatabase() {
                 db.execSQL("ALTER TABLE vehicle ADD COLUMN color INTEGER")
             }
         }
+
+        /**
+         * Adds each repeating origin's "generated through" date: the latest of its own date and its copies'
+         * dates, so no past slot is filled again. Copies that share an (origin, date) with a lower id are kept
+         * as plain costs (link cleared, amount kept) so the new unique index can be created.
+         */
+        val MIGRATION_2_3 = object : Migration(2, 3) {
+            override fun migrate(db: SupportSQLiteDatabase) {
+                db.execSQL("ALTER TABLE cost ADD COLUMN repeatGeneratedThrough INTEGER")
+                db.execSQL(
+                    "UPDATE cost SET repeatGeneratedThrough = MAX(date, " +
+                        "COALESCE((SELECT MAX(c2.date) FROM cost c2 WHERE c2.repeatOriginId = cost.id), date)) " +
+                        "WHERE repeatOriginId IS NULL AND repeatEveryMonths > 0",
+                )
+                db.execSQL(
+                    "UPDATE cost SET repeatOriginId = NULL WHERE repeatOriginId IS NOT NULL AND id <> " +
+                        "(SELECT MIN(c2.id) FROM cost c2 WHERE c2.repeatOriginId = cost.repeatOriginId AND c2.date = cost.date)",
+                )
+                db.execSQL("CREATE UNIQUE INDEX IF NOT EXISTS `index_cost_repeatOriginId_date` ON `cost` (`repeatOriginId`, `date`)")
+            }
+        }
+
+        /** Every manual migration, in order. Never a destructive fallback: the owner's data must survive. */
+        val MIGRATIONS = arrayOf(MIGRATION_1_2, MIGRATION_2_3)
 
         fun inMemory(context: Context): AppDatabase =
             Room.inMemoryDatabaseBuilder(context, AppDatabase::class.java).allowMainThreadQueries().build()

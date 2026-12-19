@@ -276,4 +276,68 @@ class RepositoryTest {
         assertThat(prefs.data.first().selectedVehicleId).isEqualTo(vid)
         assertThat(prefs.data.first().refuelAlertKm).isEqualTo(250.0)
     }
+
+    // --- Repeating costs (final review I1) ---
+
+    private suspend fun origin(vid: Long, marker: LocalDate? = null): Long = repo.saveCost(
+        Cost(0, vid, LocalDate.of(2026, 1, 10), repo.categories().first().first().id, null, 30.0, null, null, 1, null,
+            repeatGeneratedThrough = marker),
+    )
+
+    @Test
+    fun importedRepeatingCostsGetTheImportDayAsMarker(): Unit = runBlocking {
+        repo.seedDefaults()
+        val imported = importFixture()
+        val repeating = imported.costs.first().copy(repeatEveryMonths = 12, date = LocalDate.of(2020, 1, 1))
+        val plan = ImportMerge.plan(imported.copy(costs = listOf(repeating)), emptyList(), emptyList(), repo.categories().first(), emptyList())
+        val vid = repo.applyImport(plan, today = LocalDate.of(2026, 12, 19))
+        val saved = repo.costs(vid).first().single()
+        assertThat(saved.repeatGeneratedThrough).isEqualTo(LocalDate.of(2026, 12, 19))
+        repo.generateRepeats(vid, LocalDate.of(2026, 12, 19))
+        assertThat(repo.costs(vid).first()).hasSize(1) // Fuelio already exported the past occurrences as rows
+    }
+
+    @Test
+    fun generateRepeatsAdvancesTheMarkerAndIgnoresAnExistingSlot(): Unit = runBlocking {
+        repo.seedDefaults()
+        val vid = repo.saveVehicle(vehicle)
+        val oid = origin(vid)
+        val cat = repo.categories().first().first().id
+        // A copy already in the Feb slot (e.g. written by another path): the unique index keeps it single.
+        repo.saveCost(Cost(0, vid, LocalDate.of(2026, 2, 10), cat, null, 30.0, null, null, null, oid))
+        repo.generateRepeats(vid, LocalDate.of(2026, 3, 15))
+        val all = repo.costs(vid).first()
+        assertThat(all.filter { it.repeatOriginId == oid }.map { it.date })
+            .containsExactly(LocalDate.of(2026, 2, 10), LocalDate.of(2026, 3, 10))
+        assertThat(all.single { it.id == oid }.repeatGeneratedThrough).isEqualTo(LocalDate.of(2026, 3, 10))
+    }
+
+    @Test
+    fun movingACopyOntoASiblingsDateKeepsItAsAPlainCost(): Unit = runBlocking {
+        repo.seedDefaults()
+        val vid = repo.saveVehicle(vehicle)
+        val oid = origin(vid)
+        repo.generateRepeats(vid, LocalDate.of(2026, 3, 15))
+        val (feb, mar) = repo.costs(vid).first().filter { it.repeatOriginId == oid }.sortedBy { it.date }
+        repo.saveCost(feb.copy(date = mar.date))
+        val moved = repo.costs(vid).first().single { it.id == feb.id }
+        assertThat(moved.date).isEqualTo(mar.date)
+        assertThat(moved.repeatOriginId).isNull()
+        assertThat(moved.amount).isEqualTo(30.0)
+    }
+
+    @Test
+    fun restoreDetachesDuplicateCopiesInsteadOfFailing(): Unit = runBlocking {
+        repo.seedDefaults()
+        val vid = repo.saveVehicle(vehicle)
+        val oid = origin(vid)
+        val cat = repo.categories().first().first().id
+        val backup = repo.exportBackup()
+        val dup = Cost(50, vid, LocalDate.of(2026, 2, 10), cat, null, 30.0, null, null, null, oid)
+        repo.restoreDatabase(backup.copy(costs = backup.costs + dup + dup.copy(id = 51)))
+        val costs = repo.costs(vid).first()
+        assertThat(costs).hasSize(3)
+        assertThat(costs.single { it.id == 50L }.repeatOriginId).isEqualTo(oid)
+        assertThat(costs.single { it.id == 51L }.repeatOriginId).isNull()
+    }
 }

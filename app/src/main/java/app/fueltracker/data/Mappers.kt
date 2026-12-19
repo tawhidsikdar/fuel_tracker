@@ -21,10 +21,10 @@ fun CostCategory.toEntity() = CostCategoryEntity(id, name, hidden, reminderKind)
 fun CostCategoryEntity.toModel() = CostCategory(id, name, hidden, reminderKind)
 
 fun Cost.toEntity() =
-    CostEntity(id, vehicleId, date, categoryId, title, amount, odometerKm, note, repeatEveryMonths, repeatOriginId)
+    CostEntity(id, vehicleId, date, categoryId, title, amount, odometerKm, note, repeatEveryMonths, repeatOriginId, repeatGeneratedThrough)
 
 fun CostEntity.toModel() =
-    Cost(id, vehicleId, date, categoryId, title, amount, odometerKm, note, repeatEveryMonths, repeatOriginId)
+    Cost(id, vehicleId, date, categoryId, title, amount, odometerKm, note, repeatEveryMonths, repeatOriginId, repeatGeneratedThrough)
 
 fun Reminder.toEntity() = ReminderEntity(
     id, vehicleId, kind, name, intervalKm, intervalMonths, lastDoneOdometerKm, lastDoneDate,

@@ -6,7 +6,6 @@ import app.fueltracker.core.calc.FuelLevel
 import app.fueltracker.core.calc.Mileage
 import app.fueltracker.core.calc.OdometerEstimator
 import app.fueltracker.core.calc.ReminderStatus
-import app.fueltracker.core.calc.Repeats
 import app.fueltracker.core.model.FillUp
 import app.fueltracker.core.model.Vehicle
 import app.fueltracker.data.Odometer
@@ -33,10 +32,8 @@ object Checks {
         val vehicles = repo.vehicles().first()
         val today = LocalDate.now(clock)
 
-        // 1. Repeating costs: copies already stored are skipped by Repeats.dueCopies.
-        for (v in vehicles) {
-            Repeats.dueCopies(repo.costs(v.id).first(), today).forEach { repo.saveCost(it) }
-        }
+        // 1. Repeating costs: only slots after each origin's "generated through" date (Repeats.due).
+        for (v in vehicles) repo.generateRepeats(v.id, today)
 
         val active = vehicles.filter { !it.archived }
         val settings = prefs.data.first()

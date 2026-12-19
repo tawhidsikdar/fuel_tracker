@@ -64,8 +64,9 @@ android {
         unitTests.isIncludeAndroidResources = true
     }
 
-    // MigrationTestHelper reads the exported schemas from the test assets.
-    sourceSets.getByName("test").assets.srcDir("$projectDir/schemas")
+    // MigrationTestHelper reads the exported schemas from the app's assets. Robolectric unit tests only see the
+    // variant's merged assets (not test-only ones), so the schemas go into debug assets; release never has them.
+    sourceSets.getByName("debug").assets.srcDir("$projectDir/schemas")
 
     buildFeatures {
         compose = true

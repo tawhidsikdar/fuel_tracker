@@ -2,10 +2,12 @@ package app.fueltracker.data
 
 import androidx.room.Dao
 import androidx.room.Insert
+import androidx.room.OnConflictStrategy
 import androidx.room.Query
 import androidx.room.Update
 import kotlinx.coroutines.flow.Flow
 import java.time.Instant
+import java.time.LocalDate
 
 @Dao
 interface VehicleDao {
@@ -44,6 +46,19 @@ interface CostDao {
 
     @Query("SELECT * FROM cost")
     suspend fun getAll(): List<CostEntity>
+
+    @Query("SELECT * FROM cost WHERE vehicleId = :vehicleId")
+    suspend fun getForVehicle(vehicleId: Long): List<CostEntity>
+
+    /** Another copy of [originId] on [date], other than [exceptId]. */
+    @Query("SELECT COUNT(*) FROM cost WHERE repeatOriginId = :originId AND date = :date AND id != :exceptId")
+    suspend fun countCopiesOn(originId: Long, date: LocalDate, exceptId: Long): Int
+
+    @Query("UPDATE cost SET repeatGeneratedThrough = :through WHERE id = :id")
+    suspend fun setRepeatGeneratedThrough(id: Long, through: LocalDate)
+
+    /** A repeat copy whose (origin, date) slot is already taken is skipped (the unique index is the backstop). */
+    @Insert(onConflict = OnConflictStrategy.IGNORE) suspend fun insertIgnore(e: CostEntity): Long
 
     @Insert suspend fun insert(e: CostEntity): Long
     @Insert suspend fun insertAll(e: List<CostEntity>)

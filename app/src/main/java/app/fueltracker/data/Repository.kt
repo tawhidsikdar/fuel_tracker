@@ -1,6 +1,7 @@
 package app.fueltracker.data
 
 import androidx.room.withTransaction
+import app.fueltracker.core.calc.Repeats
 import app.fueltracker.core.io.BackupData
 import app.fueltracker.core.io.ImportMerge
 import app.fueltracker.core.io.ImportPlan
@@ -16,6 +17,7 @@ import app.fueltracker.core.model.Vehicle
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.map
 import java.time.Instant
+import java.time.LocalDate
 
 class Repository(private val db: AppDatabase, private val prefs: Prefs) {
     fun vehicles(): Flow<List<Vehicle>> = db.vehicles().observeAll().map { l -> l.map { it.toModel() } }
@@ -34,14 +36,37 @@ class Repository(private val db: AppDatabase, private val prefs: Prefs) {
     suspend fun saveFillUp(f: FillUp): Long =
         if (f.id == 0L) db.fillUps().insert(f.toEntity()) else { db.fillUps().update(f.toEntity()); f.id }
 
-    suspend fun saveCost(c: Cost): Long =
-        if (c.id == 0L) db.costs().insert(c.toEntity()) else { db.costs().update(c.toEntity()); c.id }
+    /**
+     * A repeat copy moved onto a date where another copy of the same origin already is would break the unique
+     * (origin, date) index: it is then kept as a plain cost (amount and fields unchanged, link cleared).
+     */
+    suspend fun saveCost(c: Cost): Long = db.withTransaction {
+        val row = detachIfSlotTaken(c)
+        if (row.id == 0L) db.costs().insert(row.toEntity()) else { db.costs().update(row.toEntity()); row.id }
+    }
+
+    private suspend fun detachIfSlotTaken(c: Cost): Cost {
+        val origin = c.repeatOriginId ?: return c
+        return if (db.costs().countCopiesOn(origin, c.date, c.id) > 0) c.copy(repeatOriginId = null) else c
+    }
 
     /** Re-inserts a deleted fill-up with its original id and every field (undo). */
     suspend fun restoreFillUp(f: FillUp) { db.fillUps().insert(f.toEntity()) }
 
     /** Re-inserts a deleted cost with its original id and every field (undo). */
-    suspend fun restoreCost(c: Cost) { db.costs().insert(c.toEntity()) }
+    suspend fun restoreCost(c: Cost) {
+        db.withTransaction { db.costs().insert(detachIfSlotTaken(c).toEntity()) }
+    }
+
+    /**
+     * Stores the repeat copies of [vehicleId]'s costs that are due by [today] and advances each origin's
+     * "generated through" date (§6.7, [Repeats.due]). One transaction, so a copy and its marker land together.
+     */
+    suspend fun generateRepeats(vehicleId: Long, today: LocalDate) = db.withTransaction {
+        val run = Repeats.due(db.costs().getForVehicle(vehicleId).map { it.toModel() }, today)
+        run.copies.forEach { db.costs().insertIgnore(it.toEntity()) }
+        run.generatedThrough.forEach { (id, through) -> db.costs().setRepeatGeneratedThrough(id, through) }
+    }
 
     suspend fun saveCategory(c: CostCategory): Long =
         if (c.id == 0L) db.categories().insert(c.toEntity()) else { db.categories().update(c.toEntity()); c.id }
@@ -108,12 +133,14 @@ class Repository(private val db: AppDatabase, private val prefs: Prefs) {
      * Saves [plan] into the active vehicle with the imported name, or a new vehicle. [startOdometerKm], when given,
      * becomes the vehicle's starting odometer. [oilChange], when given, becomes the Oil change reminder's last-done
      * odometer and date (a new cycle, so the sent-alert flags and snooze clear), unless the reminder already records
-     * a later oil change. Returns the vehicle id.
+     * a later oil change. Repeating costs get [today] as their "generated through" date: Fuelio exports past
+     * occurrences as rows of their own, so only later ones are generated. Returns the vehicle id.
      */
     suspend fun applyImport(
         plan: ImportPlan,
         startOdometerKm: Double? = null,
         oilChange: OdometerOnDate? = null,
+        today: LocalDate = LocalDate.now(),
     ): Long = db.withTransaction {
         val existing = activeVehicleNamed(plan.vehicle.vehicle.name)
         val vehicleId = existing?.id
@@ -153,7 +180,8 @@ class Repository(private val db: AppDatabase, private val prefs: Prefs) {
         db.costs().insertAll(
             plan.newCosts.map { c ->
                 val categoryId = plan.categoryIdMap[c.categoryId] ?: inserted[c.categoryId] ?: other()
-                c.copy(id = 0, vehicleId = vehicleId, categoryId = categoryId).toEntity()
+                val marker = if ((c.repeatEveryMonths ?: 0) > 0 && c.repeatOriginId == null) today else null
+                c.copy(id = 0, vehicleId = vehicleId, categoryId = categoryId, repeatGeneratedThrough = marker).toEntity()
             },
         )
         vehicleId
@@ -184,7 +212,7 @@ class Repository(private val db: AppDatabase, private val prefs: Prefs) {
             db.vehicles().insertAll(d.vehicles.map { it.toEntity() })
             db.categories().insertAll(d.categories.map { it.toEntity() })
             db.fillUps().insertAll(d.fillUps.map { it.toEntity() })
-            db.costs().insertAll(d.costs.map { it.toEntity() })
+            db.costs().insertAll(Repeats.detachDuplicateCopies(d.costs).map { it.toEntity() })
             db.reminders().insertAll(d.reminders.map { it.toEntity() })
             db.rides().insertAll(d.rides.map { it.toEntity() })
             db.trackingPeriods().insertAll(d.trackingPeriods.map { it.toEntity() })

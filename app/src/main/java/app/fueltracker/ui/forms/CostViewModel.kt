@@ -139,6 +139,8 @@ class CostViewModel(
             note = s.note.trim().ifEmpty { null },
             repeatEveryMonths = repeat,
             repeatOriginId = editing?.repeatOriginId,
+            // The series' "generated through" date stays: editing the origin's date never restarts the series.
+            repeatGeneratedThrough = editing?.repeatGeneratedThrough,
         )
         val id = repo.saveCost(cost)
         lastSaved = cost.copy(id = id)
