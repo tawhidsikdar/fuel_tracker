@@ -7,7 +7,11 @@ import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.performClick
 import androidx.compose.ui.test.performScrollTo
 import app.fueltracker.FuelTrackerApp
+import app.fueltracker.TestFuelTrackerApp
 import app.fueltracker.MainActivity
+import org.junit.Before
+import kotlinx.coroutines.runBlocking
+import androidx.test.core.app.ApplicationProvider
 import org.junit.Rule
 import org.junit.Test
 import org.junit.runner.RunWith
@@ -15,9 +19,13 @@ import org.robolectric.RobolectricTestRunner
 import org.robolectric.annotation.Config
 
 @RunWith(RobolectricTestRunner::class)
-@Config(application = FuelTrackerApp::class)
+@Config(application = TestFuelTrackerApp::class)
 class AppNavTrackingTest {
     @get:Rule val rule = createAndroidComposeRule<MainActivity>()
+
+    /** Seeding and tracking reconcile run at app start: let them finish before the test acts. */
+    @Before
+    fun awaitStartup() = runBlocking { ApplicationProvider.getApplicationContext<FuelTrackerApp>().startup.join() }
 
     private fun waitFor(tag: String) =
         rule.waitUntil(5_000) { rule.onAllNodes(hasTestTag(tag)).fetchSemanticsNodes().isNotEmpty() }

@@ -26,8 +26,9 @@ import java.time.Clock
  * Holds the single database, settings store and repository. DataStore throws on a second instance.
  * The tracking collaborators are `var` so tests can replace them with fakes; they are read at each use.
  */
-class AppContainer(app: Application) {
-    val db: AppDatabase by lazy { AppDatabase.create(app) }
+class AppContainer(app: Application, openDatabase: (Application) -> AppDatabase = AppDatabase::create) {
+    private val database = lazy { openDatabase(app) }
+    val db: AppDatabase by database
     val prefs: Prefs by lazy { Prefs(app, "settings") }
     val repository: Repository by lazy { Repository(db, prefs) }
 
@@ -37,10 +38,18 @@ class AppContainer(app: Application) {
     var transitions: TransitionRegistration = TransitionRegistrar.asRegistration(app)
     var clock: Clock = Clock.systemDefaultZone()
     val tracking: TrackingController by lazy { TrackingController(app, this) }
+
+    /** Closes the database if it was opened (tests; the app process never closes it). */
+    fun closeDatabase() {
+        if (database.isInitialized()) db.close()
+    }
 }
 
-class FuelTrackerApp : Application(), Configuration.Provider {
-    val container: AppContainer by lazy { AppContainer(this) }
+open class FuelTrackerApp : Application(), Configuration.Provider {
+    val container: AppContainer by lazy { createContainer() }
+
+    /** Seam for tests (e.g. an in-memory database). */
+    protected open fun createContainer(): AppContainer = AppContainer(this)
 
     /** Outlives any screen, service or receiver: used for work that must finish (saving a ride, receivers). */
     val appScope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
@@ -58,6 +67,9 @@ class FuelTrackerApp : Application(), Configuration.Provider {
             container.repository.seedDefaults()
             container.tracking.reconcile()
         }
-        DailyCheckWorker.schedule(this)
+        scheduleDailyCheck()
     }
+
+    /** Seam for tests, which must not have a real daily check running in the background. */
+    protected open fun scheduleDailyCheck() = DailyCheckWorker.schedule(this)
 }

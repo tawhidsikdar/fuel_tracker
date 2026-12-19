@@ -9,8 +9,10 @@ import androidx.navigation.NavHostController
 import androidx.navigation.compose.rememberNavController
 import androidx.test.core.app.ApplicationProvider
 import app.fueltracker.FuelTrackerApp
+import app.fueltracker.TestFuelTrackerApp
 import com.google.common.truth.Truth.assertThat
 import kotlinx.coroutines.runBlocking
+import org.junit.Before
 import org.junit.Rule
 import org.junit.Test
 import org.junit.runner.RunWith
@@ -18,9 +20,13 @@ import org.robolectric.RobolectricTestRunner
 import org.robolectric.annotation.Config
 
 @RunWith(RobolectricTestRunner::class)
-@Config(application = FuelTrackerApp::class)
+@Config(application = TestFuelTrackerApp::class)
 class AppNavBackStackTest {
     @get:Rule val rule = createComposeRule()
+
+    /** Seeding and tracking reconcile run at app start: let them finish before the test acts. */
+    @Before
+    fun awaitStartup() = runBlocking { ApplicationProvider.getApplicationContext<FuelTrackerApp>().startup.join() }
 
     @Test
     fun tabSwitchingAfterOnboardingKeepsBackStackFlat() {

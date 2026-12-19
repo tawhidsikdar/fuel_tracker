@@ -19,6 +19,7 @@ import kotlinx.coroutines.test.UnconfinedTestDispatcher
 import kotlinx.coroutines.test.resetMain
 import kotlinx.coroutines.test.setMain
 import kotlinx.coroutines.withTimeout
+import app.fueltracker.testing.TestViewModels
 import org.junit.After
 import org.junit.Before
 import org.junit.Test
@@ -29,6 +30,7 @@ import java.util.UUID
 
 @RunWith(RobolectricTestRunner::class)
 class RidesViewModelTest {
+    private val vms = TestViewModels()
     private lateinit var db: AppDatabase
     private lateinit var prefs: Prefs
     private lateinit var repo: Repository
@@ -49,12 +51,12 @@ class RidesViewModelTest {
         prefs.setTrackedVehicleId(bike)
     }
 
-    @After fun tearDown() { Dispatchers.resetMain() }
+    @After fun tearDown() { vms.clear(); db.close(); Dispatchers.resetMain() }
 
     private fun ride(vehicle: Long, start: String, km: Double, auto: Boolean = true) =
         Ride(0, vehicle, Instant.parse(start), Instant.parse(start).plusSeconds(1800), km, auto, true)
 
-    private fun vm() = RidesViewModel(repo, prefs, notifier, HomeFixture.clock)
+    private fun vm() = vms.own(RidesViewModel(repo, prefs, notifier, HomeFixture.clock))
 
     @Test
     fun listsTheTrackedVehiclesRidesOfTheLast30DaysNewestFirst(): Unit = runBlocking {

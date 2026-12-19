@@ -21,6 +21,7 @@ import kotlinx.coroutines.test.UnconfinedTestDispatcher
 import kotlinx.coroutines.test.resetMain
 import kotlinx.coroutines.test.setMain
 import kotlinx.coroutines.withTimeout
+import app.fueltracker.testing.TestViewModels
 import org.junit.After
 import org.junit.Before
 import org.junit.Test
@@ -35,6 +36,7 @@ import java.util.UUID
 @OptIn(ExperimentalCoroutinesApi::class)
 @RunWith(RobolectricTestRunner::class)
 class LogViewModelTest {
+    private val vms = TestViewModels()
     private lateinit var db: AppDatabase
     private lateinit var prefs: Prefs
     private lateinit var repo: Repository
@@ -50,6 +52,7 @@ class LogViewModelTest {
 
     @After
     fun tearDown() {
+        vms.clear() // before closing the database: cancels the view models' flows
         db.close()
         Dispatchers.resetMain()
     }
@@ -94,7 +97,7 @@ class LogViewModelTest {
     @Test
     fun rowsAreNewestFirstGroupedByMonthWithTotals(): Unit = runBlocking {
         load()
-        val rows = LogViewModel(repo, prefs).all()
+        val rows = vms.own(LogViewModel(repo, prefs)).all()
         val shape = rows.map {
             when (it) {
                 is LogRow.MonthHeader -> "H${it.yearMonth}:${it.total}"
@@ -117,14 +120,14 @@ class LogViewModelTest {
         val early = fill(vid, d(12, 1), 100.0, 5.0, 50.0, hour = 8)
         val lateA = fill(vid, d(12, 1), 200.0, 5.0, 50.0, hour = 18)
         val lateB = fill(vid, d(12, 1), 300.0, 5.0, 50.0, hour = 18)
-        val ids = LogViewModel(repo, prefs).all().filterIsInstance<LogRow.FillUpRow>().map { it.fillUp.id }
+        val ids = vms.own(LogViewModel(repo, prefs)).all().filterIsInstance<LogRow.FillUpRow>().map { it.fillUp.id }
         assertThat(ids).containsExactly(lateB, lateA, early).inOrder()
     }
 
     @Test
     fun kmPerLitreOnlyOnClosingFillUpsAndIgnoresTheFilter(): Unit = runBlocking {
         val data = load()
-        val vm = LogViewModel(repo, prefs)
+        val vm = vms.own(LogViewModel(repo, prefs))
         val byOdo = vm.all().filterIsInstance<LogRow.FillUpRow>().associate { it.fillUp.odometerKm.toInt() to it.kmPerLitre }
         assertThat(byOdo[17000]).isNull()
         assertThat(byOdo[17213]).isWithin(1e-9).of(42.6)
@@ -141,7 +144,7 @@ class LogViewModelTest {
     @Test
     fun filtersSelectRowsAndRecomputeMonthTotals(): Unit = runBlocking {
         val data = load()
-        val vm = LogViewModel(repo, prefs)
+        val vm = vms.own(LogViewModel(repo, prefs))
 
         vm.setFilter(LogFilter.Fuel)
         val fuel = vm.rows.await { it.isNotEmpty() && it.none { r -> r is LogRow.CostRow } }
@@ -162,7 +165,7 @@ class LogViewModelTest {
     @Test
     fun chipsListOnlyCategoriesWithCostsForThisVehicle(): Unit = runBlocking {
         val data = load()
-        val vm = LogViewModel(repo, prefs)
+        val vm = vms.own(LogViewModel(repo, prefs))
         val cats = withTimeout(10_000) { vm.costCategories.first { it.isNotEmpty() } }
         assertThat(cats.map { it.id }).containsExactly(data.repair, data.parking)
     }
@@ -170,7 +173,7 @@ class LogViewModelTest {
     @Test
     fun deleteThenUndoRestoresTheIdenticalRow(): Unit = runBlocking {
         load()
-        val vm = LogViewModel(repo, prefs)
+        val vm = vms.own(LogViewModel(repo, prefs))
         val before = vm.all()
         val closing = before.filterIsInstance<LogRow.FillUpRow>().first { it.fillUp.odometerKm == 17213.0 }
         val cost = before.filterIsInstance<LogRow.CostRow>().first { it.cost.amount == 250.0 }
@@ -192,7 +195,7 @@ class LogViewModelTest {
     @Test
     fun aSecondDeleteReplacesThePendingUndo(): Unit = runBlocking {
         load()
-        val vm = LogViewModel(repo, prefs)
+        val vm = vms.own(LogViewModel(repo, prefs))
         val before = vm.all()
         val first = before.filterIsInstance<LogRow.FillUpRow>().first { it.fillUp.odometerKm == 17000.0 }
         val second = before.filterIsInstance<LogRow.CostRow>().first { it.cost.amount == 40.0 }
@@ -208,18 +211,18 @@ class LogViewModelTest {
     fun noEntriesGivesNoRows(): Unit = runBlocking {
         val vid = repo.saveVehicle(Vehicle(0, "Bike", VehicleType.MOTORBIKE, 20.0, null))
         prefs.setSelectedVehicleId(vid)
-        assertThat(LogViewModel(repo, prefs).rows.await()).isEmpty()
+        assertThat(vms.own(LogViewModel(repo, prefs)).rows.await()).isEmpty()
     }
 
     @Test
     fun noVehicleGivesALoadedEmptyList(): Unit = runBlocking {
-        assertThat(LogViewModel(repo, prefs).rows.await()).isEmpty()
+        assertThat(vms.own(LogViewModel(repo, prefs)).rows.await()).isEmpty()
     }
 
     @Test
     fun rowsAreNullUntilLoadedAndSwitchingFilterNeverFlashesEmpty(): Unit = runBlocking {
         val data = load()
-        val vm = LogViewModel(repo, prefs)
+        val vm = vms.own(LogViewModel(repo, prefs))
         val seen = java.util.Collections.synchronizedList(mutableListOf<List<LogRow>?>())
         val job = launch(Dispatchers.Unconfined) { vm.rows.collect { seen += it } }
         vm.rows.await { it.isNotEmpty() }
@@ -240,7 +243,7 @@ class LogViewModelTest {
     @Test
     fun deletingTheLastCostOfTheSelectedCategoryFallsBackToAll(): Unit = runBlocking {
         val data = load()
-        val vm = LogViewModel(repo, prefs)
+        val vm = vms.own(LogViewModel(repo, prefs))
         vm.setFilter(LogFilter.Category(data.repair))
         val repairRows = vm.rows.await { it.isNotEmpty() && it.none { r -> r is LogRow.FillUpRow } }
         vm.delete(repairRows.filterIsInstance<LogRow.CostRow>().single())

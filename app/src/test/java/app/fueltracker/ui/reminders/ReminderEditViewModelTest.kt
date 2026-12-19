@@ -14,6 +14,7 @@ import kotlinx.coroutines.async
 import kotlinx.coroutines.awaitAll
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.runBlocking
+import app.fueltracker.testing.TestViewModels
 import org.junit.After
 import org.junit.Before
 import org.junit.Test
@@ -24,6 +25,7 @@ import java.util.UUID
 
 @RunWith(RobolectricTestRunner::class)
 class ReminderEditViewModelTest {
+    private val vms = TestViewModels()
     private lateinit var db: AppDatabase
     private lateinit var prefs: Prefs
     private lateinit var repo: Repository
@@ -40,10 +42,10 @@ class ReminderEditViewModelTest {
         HomeFixture.configureReminders(repo, vehicleId, repo.reminders(vehicleId).first())
     }
 
-    @After fun tearDown() = db.close()
+    @After fun tearDown() { vms.clear(); db.close() }
 
     private suspend fun newVm(editId: Long?) =
-        ReminderEditViewModel(repo, prefs, HomeFixture.clock, vehicleId, editId).also { it.load() }
+        vms.own(ReminderEditViewModel(repo, prefs, HomeFixture.clock, vehicleId, editId)).also { it.load() }
 
     private suspend fun reminder(kind: ReminderKind): Reminder = repo.reminders(vehicleId).first().first { it.kind == kind }
 
@@ -125,7 +127,7 @@ class ReminderEditViewModelTest {
 
     @Test
     fun saveIsIgnoredBeforeLoadAndWhileFinished(): Unit = runBlocking {
-        val unloaded = ReminderEditViewModel(repo, prefs, HomeFixture.clock, vehicleId, null)
+        val unloaded = vms.own(ReminderEditViewModel(repo, prefs, HomeFixture.clock, vehicleId, null))
         unloaded.onName("A"); unloaded.onIntervalKm("100")
         assertThat(unloaded.save()).isEqualTo(ReminderSaveResult.Ignored)
         val vm = newVm(null)

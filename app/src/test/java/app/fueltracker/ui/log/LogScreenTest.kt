@@ -22,9 +22,11 @@ import kotlinx.coroutines.runBlocking
 import kotlinx.coroutines.test.UnconfinedTestDispatcher
 import kotlinx.coroutines.test.resetMain
 import kotlinx.coroutines.test.setMain
-import org.junit.After
 import org.junit.Before
 import org.junit.Rule
+import org.junit.rules.RuleChain
+import app.fueltracker.testing.AfterAll
+import app.fueltracker.testing.TestViewModels
 import org.junit.Test
 import org.junit.runner.RunWith
 import org.robolectric.RobolectricTestRunner
@@ -34,7 +36,17 @@ import java.util.UUID
 @OptIn(ExperimentalCoroutinesApi::class)
 @RunWith(RobolectricTestRunner::class)
 class LogScreenTest {
-    @get:Rule val rule = createComposeRule()
+    private val vms = TestViewModels()
+    private val rule = createComposeRule()
+
+    /** Outside the Compose rule, so the composition is gone before the view models are cleared and the database closed. */
+    @get:Rule val rules: RuleChain = RuleChain.outerRule(
+        AfterAll {
+            vms.clear()
+            if (::db.isInitialized) db.close()
+            Dispatchers.resetMain()
+        },
+    ).around(rule)
     private lateinit var db: AppDatabase
     private lateinit var prefs: Prefs
     private lateinit var repo: Repository
@@ -48,13 +60,6 @@ class LogScreenTest {
         repo = Repository(db, prefs)
     }
 
-    @After
-    fun tearDown() {
-        // The database is not closed here: the composition (and the view model's flows) outlive @After,
-        // and a query racing a closed pool fails the test. Robolectric discards it with the test.
-        Dispatchers.resetMain()
-    }
-
     private fun show(vm: LogViewModel) = rule.setContent {
         FuelTrackerTheme(dark = false) { LogScreen(vm, repo, prefs, onOpenFillUp = {}, onOpenCost = {}) }
     }
@@ -66,7 +71,7 @@ class LogScreenTest {
             prefs.setSelectedVehicleId(vid)
             repo.saveFillUp(FillUp(0, vid, LocalDateTime.of(2026, 12, 1, 10, 0), 17000.0, 5.0, 100.0, 500.0, true, false, null, null))
         }
-        show(LogViewModel(repo, prefs))
+        show(vms.own(LogViewModel(repo, prefs)))
         val tag = "log-fillup-$id"
         rule.waitUntil(5_000) { rule.onAllNodesWithTagCount(tag) == 1 }
         rule.onNodeWithTag(tag).performTouchInput { swipeLeft() }
@@ -82,7 +87,7 @@ class LogScreenTest {
             val vid = repo.saveVehicle(Vehicle(0, "Bike", VehicleType.MOTORBIKE, 20.0, null))
             prefs.setSelectedVehicleId(vid)
         }
-        show(LogViewModel(repo, prefs))
+        show(vms.own(LogViewModel(repo, prefs)))
         rule.waitUntil(5_000) { rule.onAllNodesWithTagCount("log-empty") == 1 }
     }
 }

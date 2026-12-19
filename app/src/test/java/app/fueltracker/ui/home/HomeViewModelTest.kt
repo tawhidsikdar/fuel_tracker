@@ -19,6 +19,7 @@ import kotlinx.coroutines.test.UnconfinedTestDispatcher
 import kotlinx.coroutines.test.resetMain
 import kotlinx.coroutines.test.setMain
 import kotlinx.coroutines.withTimeout
+import app.fueltracker.testing.TestViewModels
 import org.junit.After
 import org.junit.Before
 import org.junit.Test
@@ -30,6 +31,7 @@ import java.util.UUID
 @OptIn(ExperimentalCoroutinesApi::class)
 @RunWith(RobolectricTestRunner::class)
 class HomeViewModelTest {
+    private val vms = TestViewModels()
     private lateinit var db: AppDatabase
     private lateinit var prefs: Prefs
     private lateinit var repo: Repository
@@ -46,11 +48,12 @@ class HomeViewModelTest {
 
     @After
     fun tearDown() {
+        vms.clear() // before closing the database: cancels the view models' flows
         db.close()
         Dispatchers.resetMain()
     }
 
-    private fun newVm() = HomeViewModel(repo, prefs, HomeFixture.clock) { permissionsGranted }
+    private fun newVm() = vms.own(HomeViewModel(repo, prefs, HomeFixture.clock) { permissionsGranted })
 
     private suspend fun HomeViewModel.await(predicate: (HomeUi) -> Boolean): HomeUi =
         withTimeout(10_000) { ui.first(predicate) }

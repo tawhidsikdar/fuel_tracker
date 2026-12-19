@@ -9,6 +9,8 @@ import app.fueltracker.data.VolumeUnit
 import com.google.common.truth.Truth.assertThat
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.runBlocking
+import app.fueltracker.testing.TestViewModels
+import org.junit.After
 import org.junit.Before
 import org.junit.Test
 import org.junit.runner.RunWith
@@ -17,6 +19,9 @@ import java.util.UUID
 
 @RunWith(RobolectricTestRunner::class)
 class SettingsViewModelTest {
+    private val vms = TestViewModels()
+
+    @After fun clearViewModels() = vms.clear()
     private lateinit var prefs: Prefs
 
     @Before
@@ -24,7 +29,7 @@ class SettingsViewModelTest {
         prefs = Prefs(ApplicationProvider.getApplicationContext<Context>(), "prefs-${UUID.randomUUID()}")
     }
 
-    private fun vm() = SettingsViewModel(prefs)
+    private fun vm() = vms.own(SettingsViewModel(prefs))
 
     @Test
     fun unitsAndCurrencyAreSaved(): Unit = runBlocking {

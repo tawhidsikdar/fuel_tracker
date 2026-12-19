@@ -3,6 +3,7 @@ package app.fueltracker.tracking
 import android.content.Intent
 import androidx.test.core.app.ApplicationProvider
 import app.fueltracker.FuelTrackerApp
+import app.fueltracker.TestFuelTrackerApp
 import app.fueltracker.core.model.Ride
 import app.fueltracker.core.tracking.LocationFix
 import app.fueltracker.notify.RecordingNotifier
@@ -24,7 +25,7 @@ import java.time.Duration
 import java.time.Instant
 
 @RunWith(RobolectricTestRunner::class)
-@Config(application = FuelTrackerApp::class)
+@Config(application = TestFuelTrackerApp::class)
 class RideTrackingServiceTest {
     private val app = ApplicationProvider.getApplicationContext<FuelTrackerApp>()
     private val c get() = app.container

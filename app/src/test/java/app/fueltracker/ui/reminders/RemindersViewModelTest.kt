@@ -17,6 +17,7 @@ import kotlinx.coroutines.test.setMain
 import kotlinx.coroutines.flow.filterNotNull
 import kotlinx.coroutines.runBlocking
 import kotlinx.coroutines.withTimeout
+import app.fueltracker.testing.TestViewModels
 import org.junit.After
 import org.junit.Before
 import org.junit.Test
@@ -27,6 +28,7 @@ import java.util.UUID
 
 @RunWith(RobolectricTestRunner::class)
 class RemindersViewModelTest {
+    private val vms = TestViewModels()
     private lateinit var db: AppDatabase
     private lateinit var prefs: Prefs
     private lateinit var repo: Repository
@@ -42,7 +44,7 @@ class RemindersViewModelTest {
         repo.seedDefaults()
     }
 
-    @After fun tearDown() { Dispatchers.resetMain() } // the database stays open: the view model's flows outlive @After
+    @After fun tearDown() { vms.clear(); db.close(); Dispatchers.resetMain() }
 
     private suspend fun load(): Long {
         vehicleId = HomeFixture.load(repo).vehicleId
@@ -56,7 +58,7 @@ class RemindersViewModelTest {
     @Test
     fun rowsShowTimeLeftAndProgressOfTheLeadingDimension(): Unit = runBlocking {
         load()
-        val rows = ui(RemindersViewModel(repo, prefs, HomeFixture.clock)).rows
+        val rows = ui(vms.own(RemindersViewModel(repo, prefs, HomeFixture.clock))).rows
         val oil = rows.first { it.reminder.kind == ReminderKind.OIL_CHANGE }
         assertThat(oil.text).isEqualTo("620 km left")
         assertThat(oil.warn).isFalse()
@@ -71,12 +73,12 @@ class RemindersViewModelTest {
         load()
         val oil = repo.reminders(vehicleId).first().first { it.kind == ReminderKind.OIL_CHANGE }
         repo.saveReminder(oil.copy(intervalKm = 1000.0)) // 120 km left
-        val soon = ui(RemindersViewModel(repo, prefs, HomeFixture.clock)).rows.first { it.reminder.id == oil.id }
+        val soon = ui(vms.own(RemindersViewModel(repo, prefs, HomeFixture.clock))).rows.first { it.reminder.id == oil.id }
         assertThat(soon.state.state).isEqualTo(DueState.SOON)
         assertThat(soon.text).isEqualTo("Due soon")
         assertThat(soon.warn).isTrue()
         repo.saveReminder(oil.copy(intervalKm = 800.0))
-        val due = RemindersViewModel(repo, prefs, HomeFixture.clock).let { vm -> withTimeout(10_000) { vm.ui.filterNotNull().first { u -> u.rows.any { it.text == "Due now" } } } }
+        val due = vms.own(RemindersViewModel(repo, prefs, HomeFixture.clock)).let { vm -> withTimeout(10_000) { vm.ui.filterNotNull().first { u -> u.rows.any { it.text == "Due now" } } } }
         assertThat(due.rows.first { it.reminder.id == oil.id }.used).isEqualTo(1.0) // clamped
     }
 
@@ -84,7 +86,7 @@ class RemindersViewModelTest {
     fun reminderWithoutLastDoneIsNotSetUp(): Unit = runBlocking {
         vehicleId = HomeFixture.load(repo).vehicleId
         prefs.setSelectedVehicleId(vehicleId)
-        val oil = ui(RemindersViewModel(repo, prefs, HomeFixture.clock)).rows.first { it.reminder.kind == ReminderKind.OIL_CHANGE }
+        val oil = ui(vms.own(RemindersViewModel(repo, prefs, HomeFixture.clock))).rows.first { it.reminder.kind == ReminderKind.OIL_CHANGE }
         assertThat(oil.text).isEqualTo("Not set up")
         assertThat(oil.used).isNull()
     }
@@ -95,14 +97,14 @@ class RemindersViewModelTest {
         val service = repo.reminders(vehicleId).first().first { it.kind == ReminderKind.SERVICE }
         // Last done 1 Dec for 3 months: due 1 Mar 2027, 75 days from 16 Dec; 3000 km left, so days lead.
         repo.saveReminder(service.copy(lastDoneOdometerKm = 18192.0, lastDoneDate = LocalDate.of(2026, 12, 1)))
-        val row = ui(RemindersViewModel(repo, prefs, HomeFixture.clock)).rows.first { it.reminder.id == service.id }
+        val row = ui(vms.own(RemindersViewModel(repo, prefs, HomeFixture.clock))).rows.first { it.reminder.id == service.id }
         val total = 90.0 // 1 Dec -> 1 Mar
         assertThat(row.used!!).isWithin(0.001).of(1 - 75.0 / total)
     }
 
     @Test
     fun nullWhileLoadingThenEmptyWithoutVehicle(): Unit = runBlocking {
-        val vm = RemindersViewModel(repo, prefs, HomeFixture.clock)
+        val vm = vms.own(RemindersViewModel(repo, prefs, HomeFixture.clock))
         assertThat(vm.ui.value).isNull()
     }
 
@@ -111,7 +113,7 @@ class RemindersViewModelTest {
         load()
         val oil = repo.reminders(vehicleId).first().first { it.kind == ReminderKind.OIL_CHANGE }
         repo.saveReminder(oil.copy(intervalKm = 800.0, snoozedUntil = HomeFixture.today.plusDays(7))) // 80 km over
-        val row = ui(RemindersViewModel(repo, prefs, HomeFixture.clock)).rows.first { it.reminder.id == oil.id }
+        val row = ui(vms.own(RemindersViewModel(repo, prefs, HomeFixture.clock))).rows.first { it.reminder.id == oil.id }
         assertThat(row.text).isEqualTo("Snoozed until 23 Dec")
         assertThat(row.warn).isFalse()
         assertThat(row.used).isNull()

@@ -6,6 +6,7 @@ import androidx.work.ListenableWorker
 import androidx.work.WorkManager
 import androidx.work.testing.TestListenableWorkerBuilder
 import app.fueltracker.FuelTrackerApp
+import app.fueltracker.TestFuelTrackerApp
 import app.fueltracker.core.model.Cost
 import app.fueltracker.core.model.Vehicle
 import app.fueltracker.core.model.VehicleType
@@ -19,7 +20,7 @@ import org.robolectric.annotation.Config
 import java.time.LocalDate
 
 @RunWith(RobolectricTestRunner::class)
-@Config(application = FuelTrackerApp::class)
+@Config(application = TestFuelTrackerApp::class)
 class DailyCheckWorkerTest {
     @Test
     fun runsTheChecksAndSucceeds(): Unit = runBlocking {

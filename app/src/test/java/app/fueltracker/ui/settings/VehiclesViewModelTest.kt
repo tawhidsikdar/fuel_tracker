@@ -12,6 +12,7 @@ import app.fueltracker.data.Repository
 import com.google.common.truth.Truth.assertThat
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.runBlocking
+import app.fueltracker.testing.TestViewModels
 import org.junit.After
 import org.junit.Before
 import org.junit.Test
@@ -21,6 +22,7 @@ import java.util.UUID
 
 @RunWith(RobolectricTestRunner::class)
 class VehiclesViewModelTest {
+    private val vms = TestViewModels()
     private lateinit var db: AppDatabase
     private lateinit var prefs: Prefs
     private lateinit var repo: Repository
@@ -34,9 +36,9 @@ class VehiclesViewModelTest {
         repo = Repository(db, prefs)
     }
 
-    @After fun tearDown() = db.close()
+    @After fun tearDown() { vms.clear(); db.close() }
 
-    private fun vm() = VehiclesViewModel(repo, prefs) { trackingOff++ }
+    private fun vm() = vms.own(VehiclesViewModel(repo, prefs) { trackingOff++ })
 
     private suspend fun add(name: String) = repo.saveVehicle(Vehicle(0, name, VehicleType.MOTORBIKE, 12.0, 0.0))
 

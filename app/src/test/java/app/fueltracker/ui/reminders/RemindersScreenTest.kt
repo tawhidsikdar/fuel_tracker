@@ -33,9 +33,11 @@ import kotlinx.coroutines.runBlocking
 import kotlinx.coroutines.test.UnconfinedTestDispatcher
 import kotlinx.coroutines.test.resetMain
 import kotlinx.coroutines.test.setMain
-import org.junit.After
 import org.junit.Before
 import org.junit.Rule
+import org.junit.rules.RuleChain
+import app.fueltracker.testing.AfterAll
+import app.fueltracker.testing.TestViewModels
 import org.junit.Test
 import org.junit.runner.RunWith
 import org.robolectric.RobolectricTestRunner
@@ -44,7 +46,17 @@ import java.util.UUID
 @OptIn(ExperimentalCoroutinesApi::class)
 @RunWith(RobolectricTestRunner::class)
 class RemindersScreenTest {
-    @get:Rule val rule = createComposeRule()
+    private val vms = TestViewModels()
+    private val rule = createComposeRule()
+
+    /** Outside the Compose rule, so the composition is gone before the view models are cleared and the database closed. */
+    @get:Rule val rules: RuleChain = RuleChain.outerRule(
+        AfterAll {
+            vms.clear()
+            if (::db.isInitialized) db.close()
+            Dispatchers.resetMain()
+        },
+    ).around(rule)
     private lateinit var db: AppDatabase
     private lateinit var prefs: Prefs
     private lateinit var repo: Repository
@@ -65,18 +77,16 @@ class RemindersScreenTest {
         }
     }
 
-    // The database stays open: composed flows outlive @After (same as LogScreenTest).
-    @After fun tearDown() { Dispatchers.resetMain() }
-
     private suspend fun reminder(kind: ReminderKind): Reminder = repo.reminders(vehicleId).first().first { it.kind == kind }
 
     @Test
     fun listShowsRowsProgressAndAddButton() {
         var opened = -1L
         var added = false
+        val vm = vms.own(RemindersViewModel(repo, prefs, HomeFixture.clock))
         rule.setContent {
             FuelTrackerTheme(dark = false) {
-                RemindersScreen(RemindersViewModel(repo, prefs, HomeFixture.clock), repo, prefs, onOpen = { opened = it }, onAdd = { added = true })
+                RemindersScreen(vm, repo, prefs, onOpen = { opened = it }, onAdd = { added = true })
             }
         }
         val oil = runBlocking { reminder(ReminderKind.OIL_CHANGE) }
@@ -95,9 +105,10 @@ class RemindersScreenTest {
     @Test
     fun dueRowShowsDueNow() {
         val oil = runBlocking { reminder(ReminderKind.OIL_CHANGE).also { repo.saveReminder(it.copy(intervalKm = 800.0)) } }
+        val vm = vms.own(RemindersViewModel(repo, prefs, HomeFixture.clock))
         rule.setContent {
             FuelTrackerTheme(dark = false) {
-                RemindersScreen(RemindersViewModel(repo, prefs, HomeFixture.clock), repo, prefs, onOpen = {}, onAdd = {})
+                RemindersScreen(vm, repo, prefs, onOpen = {}, onAdd = {})
             }
         }
         rule.waitUntil(5_000) { rule.onAllNodesCount("reminder-row-${oil.id}") > 0 }
@@ -105,7 +116,7 @@ class RemindersScreenTest {
     }
 
     private fun showEdit(editId: Long?, onDone: () -> Unit = {}): ReminderEditViewModel {
-        val vm = ReminderEditViewModel(repo, prefs, HomeFixture.clock, vehicleId, editId)
+        val vm = vms.own(ReminderEditViewModel(repo, prefs, HomeFixture.clock, vehicleId, editId))
         rule.setContent { FuelTrackerTheme(dark = false) { ReminderEditScreen(vm, onDone) } }
         return vm
     }

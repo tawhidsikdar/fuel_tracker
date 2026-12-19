@@ -21,9 +21,11 @@ import kotlinx.coroutines.runBlocking
 import kotlinx.coroutines.test.UnconfinedTestDispatcher
 import kotlinx.coroutines.test.resetMain
 import kotlinx.coroutines.test.setMain
-import org.junit.After
 import org.junit.Before
 import org.junit.Rule
+import org.junit.rules.RuleChain
+import app.fueltracker.testing.AfterAll
+import app.fueltracker.testing.TestViewModels
 import org.junit.Test
 import org.junit.runner.RunWith
 import org.robolectric.RobolectricTestRunner
@@ -36,7 +38,17 @@ import java.util.UUID
 @OptIn(ExperimentalCoroutinesApi::class)
 @RunWith(RobolectricTestRunner::class)
 class StatsScreenTest {
-    @get:Rule val rule = createComposeRule()
+    private val vms = TestViewModels()
+    private val rule = createComposeRule()
+
+    /** Outside the Compose rule, so the composition is gone before the view models are cleared and the database closed. */
+    @get:Rule val rules: RuleChain = RuleChain.outerRule(
+        AfterAll {
+            vms.clear()
+            if (::db.isInitialized) db.close()
+            Dispatchers.resetMain()
+        },
+    ).around(rule)
     private lateinit var db: AppDatabase
     private lateinit var prefs: Prefs
     private lateinit var repo: Repository
@@ -51,13 +63,9 @@ class StatsScreenTest {
         repo = Repository(db, prefs)
     }
 
-    @After
-    fun tearDown() {
-        Dispatchers.resetMain()
-    }
-
-    private fun show() = rule.setContent {
-        FuelTrackerTheme(dark = false) { StatsScreen(StatsViewModel(repo, prefs, clock), repo, prefs) }
+    private fun show() {
+        val vm = vms.own(StatsViewModel(repo, prefs, clock))
+        rule.setContent { FuelTrackerTheme(dark = false) { StatsScreen(vm, repo, prefs) } }
     }
 
     @Test

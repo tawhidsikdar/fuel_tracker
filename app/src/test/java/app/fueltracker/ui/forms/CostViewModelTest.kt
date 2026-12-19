@@ -15,6 +15,7 @@ import kotlinx.coroutines.async
 import kotlinx.coroutines.awaitAll
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.runBlocking
+import app.fueltracker.testing.TestViewModels
 import org.junit.After
 import org.junit.Before
 import org.junit.Test
@@ -26,6 +27,7 @@ import java.util.UUID
 
 @RunWith(RobolectricTestRunner::class)
 class CostViewModelTest {
+    private val vms = TestViewModels()
     private lateinit var db: AppDatabase
     private lateinit var prefs: Prefs
     private lateinit var repo: Repository
@@ -42,9 +44,9 @@ class CostViewModelTest {
         repo.ensureBuiltInReminders(vehicleId)
     }
 
-    @After fun tearDown() = db.close()
+    @After fun tearDown() { vms.clear(); db.close() }
 
-    private suspend fun newVm(editId: Long? = null) = CostViewModel(repo, prefs, vehicleId, editId).also { it.load() }
+    private suspend fun newVm(editId: Long? = null) = vms.own(CostViewModel(repo, prefs, vehicleId, editId)).also { it.load() }
     private suspend fun categoryId(name: String) = repo.categories().first().first { it.name == name }.id
 
     @Test
@@ -145,7 +147,7 @@ class CostViewModelTest {
 
     @Test
     fun loadIsIdempotentAndKeepsChosenCategory(): Unit = runBlocking {
-        val vm = CostViewModel(repo, prefs, vehicleId, null)
+        val vm = vms.own(CostViewModel(repo, prefs, vehicleId, null))
         assertThat(vm.state.value.loaded).isFalse()
         vm.load()
         val parking = categoryId("Parking")

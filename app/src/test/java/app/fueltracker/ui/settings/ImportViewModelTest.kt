@@ -25,6 +25,7 @@ import kotlinx.coroutines.test.UnconfinedTestDispatcher
 import kotlinx.coroutines.test.resetMain
 import kotlinx.coroutines.test.setMain
 import kotlinx.coroutines.withTimeout
+import app.fueltracker.testing.TestViewModels
 import org.junit.After
 import org.junit.Assume.assumeTrue
 import org.junit.Before
@@ -39,6 +40,7 @@ import java.util.UUID
 @OptIn(ExperimentalCoroutinesApi::class)
 @RunWith(RobolectricTestRunner::class)
 class ImportViewModelTest {
+    private val vms = TestViewModels()
     private lateinit var db: AppDatabase
     private lateinit var prefs: Prefs
     private lateinit var repo: Repository
@@ -54,13 +56,14 @@ class ImportViewModelTest {
 
     @After
     fun tearDown() {
+        vms.clear() // before closing the database: cancels the view models' flows
         db.close()
         Dispatchers.resetMain()
     }
 
     private val sample get() = FuelioFixtures.text("sample.csv")
 
-    private fun newVm() = ImportViewModel(repo, prefs)
+    private fun newVm() = vms.own(ImportViewModel(repo, prefs))
 
     private fun file(text: String, name: String = "sample.csv") = ImportFile(name) { text }
 
@@ -334,7 +337,7 @@ class ImportViewModelTest {
         assertThat(repo.costs(vid).first()).hasSize(12)
 
         val clock = Clock.fixed(LocalDate.of(2026, 12, 17).atStartOfDay().toInstant(ZoneOffset.UTC), ZoneOffset.UTC)
-        val home = HomeViewModel(repo, prefs, clock) { false }
+        val home = vms.own(HomeViewModel(repo, prefs, clock) { false })
         val ui = withTimeout(10_000) { home.ui.first { it.mileage != null } }
         assertThat(ui.mileage!!).isWithin(0.05).of(41.44)
         // Spec §8: with a starting odometer of 0 the catch-up costs count, giving 5.51 per km.
@@ -366,7 +369,7 @@ class ImportViewModelTest {
 
     @Test
     fun parserExceptionGivesError(): Unit = runBlocking {
-        val vm = ImportViewModel(repo, prefs, parse = { throw IllegalStateException("boom") })
+        val vm = vms.own(ImportViewModel(repo, prefs, parse = { throw IllegalStateException("boom") }))
         vm.load(listOf(file(sample)))
         assertThat(vm.state.value).isEqualTo(ImportState.Error("Couldn't read sample.csv as a Fuelio CSV export"))
     }

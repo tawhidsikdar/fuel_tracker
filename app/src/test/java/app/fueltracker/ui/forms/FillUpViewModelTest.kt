@@ -15,6 +15,7 @@ import kotlinx.coroutines.async
 import kotlinx.coroutines.awaitAll
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.runBlocking
+import app.fueltracker.testing.TestViewModels
 import org.junit.After
 import org.junit.Before
 import org.junit.Test
@@ -26,6 +27,7 @@ import java.util.UUID
 
 @RunWith(RobolectricTestRunner::class)
 class FillUpViewModelTest {
+    private val vms = TestViewModels()
     private lateinit var db: AppDatabase
     private lateinit var prefs: Prefs
     private lateinit var repo: Repository
@@ -40,13 +42,13 @@ class FillUpViewModelTest {
         vehicleId = runBlocking { repo.saveVehicle(Vehicle(0, "Honda", VehicleType.MOTORBIKE, 12.0, 17000.0)) }
     }
 
-    @After fun tearDown() = db.close()
+    @After fun tearDown() { vms.clear(); db.close() }
 
     private fun fill(odo: Double, station: String? = null, vehicle: Long = vehicleId, day: Int = 1) = FillUp(
         0, vehicle, LocalDateTime.of(2026, 1, day, 10, 0), odo, 10.0, 1.5, 15.0, true, false, station, null,
     )
 
-    private suspend fun newVm(editId: Long? = null) = FillUpViewModel(repo, prefs, vehicleId, editId).also { it.load() }
+    private suspend fun newVm(editId: Long? = null) = vms.own(FillUpViewModel(repo, prefs, vehicleId, editId)).also { it.load() }
 
     @Test
     fun odometerStartsEmptyWithLastHint(): Unit = runBlocking {
@@ -233,7 +235,7 @@ class FillUpViewModelTest {
     @Test
     fun loadIsIdempotent(): Unit = runBlocking {
         val id = repo.saveFillUp(fill(17880.0))
-        val vm = FillUpViewModel(repo, prefs, vehicleId, id)
+        val vm = vms.own(FillUpViewModel(repo, prefs, vehicleId, id))
         assertThat(vm.state.value.loaded).isFalse()
         assertThat(vm.save()).isEqualTo(FillUpSaveResult.Ignored) // not loaded yet
         vm.load()

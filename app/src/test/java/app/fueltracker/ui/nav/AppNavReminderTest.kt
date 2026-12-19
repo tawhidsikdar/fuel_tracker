@@ -9,6 +9,7 @@ import androidx.compose.ui.test.performScrollTo
 import androidx.compose.ui.test.performTextInput
 import androidx.test.core.app.ApplicationProvider
 import app.fueltracker.FuelTrackerApp
+import app.fueltracker.TestFuelTrackerApp
 import app.fueltracker.MainActivity
 import app.fueltracker.core.model.ReminderKind
 import app.fueltracker.core.model.Vehicle
@@ -16,6 +17,7 @@ import app.fueltracker.core.model.VehicleType
 import com.google.common.truth.Truth.assertThat
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.runBlocking
+import org.junit.Before
 import org.junit.Rule
 import org.junit.Test
 import org.junit.runner.RunWith
@@ -23,9 +25,13 @@ import org.robolectric.RobolectricTestRunner
 import org.robolectric.annotation.Config
 
 @RunWith(RobolectricTestRunner::class)
-@Config(application = FuelTrackerApp::class)
+@Config(application = TestFuelTrackerApp::class)
 class AppNavReminderTest {
     @get:Rule val rule = createAndroidComposeRule<MainActivity>()
+
+    /** Seeding and tracking reconcile run at app start: let them finish before the test acts. */
+    @Before
+    fun awaitStartup() = runBlocking { ApplicationProvider.getApplicationContext<FuelTrackerApp>().startup.join() }
 
     @Test
     fun addingAReminderAttachesToTheVehicleTheListShows() {

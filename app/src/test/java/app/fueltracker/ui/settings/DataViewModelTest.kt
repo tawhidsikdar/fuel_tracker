@@ -23,6 +23,7 @@ import kotlinx.coroutines.test.resetMain
 import kotlinx.coroutines.test.setMain
 import kotlinx.coroutines.withTimeout
 import kotlinx.coroutines.runBlocking
+import app.fueltracker.testing.TestViewModels
 import org.junit.After
 import org.junit.Before
 import org.junit.Test
@@ -37,6 +38,7 @@ import java.util.UUID
 @OptIn(kotlinx.coroutines.ExperimentalCoroutinesApi::class)
 @RunWith(RobolectricTestRunner::class)
 class DataViewModelTest {
+    private val vms = TestViewModels()
     private lateinit var db: AppDatabase
     private lateinit var prefs: Prefs
     private lateinit var repo: Repository
@@ -60,11 +62,12 @@ class DataViewModelTest {
 
     @After
     fun tearDown() {
+        vms.clear() // before closing the database: cancels the view models' flows
         db.close()
         Dispatchers.resetMain()
     }
 
-    private fun vm() = DataViewModel(repo, prefs, docs, clock) { restoredTracking += it }
+    private fun vm() = vms.own(DataViewModel(repo, prefs, docs, clock) { restoredTracking += it })
 
     private fun uri(name: String) = Uri.parse("content://test/$name")
 
@@ -171,7 +174,7 @@ class DataViewModelTest {
             override suspend fun write(uri: Uri, text: String) = throw IllegalArgumentException("Invalid mode: wt")
             override suspend fun read(uri: Uri): String = throw UnsupportedOperationException()
         }
-        val vm = DataViewModel(repo, prefs, failing, clock) { restoredTracking += it }
+        val vm = vms.own(DataViewModel(repo, prefs, failing, clock) { restoredTracking += it })
         vm.backup(uri("b.json")).join()
         assertThat(vm.message.value).isEqualTo("Couldn't save the file")
         vm.restore(uri("b.json")).join()
@@ -196,9 +199,9 @@ class DataViewModelTest {
     @Test
     fun settingsFailureAfterDataRestoredIsReportedAccurately(): Unit = runBlocking {
         bike()
-        val vm = DataViewModel(repo, prefs, docs, clock, restoreSettings = { throw java.io.IOException("disk full") }) {
+        val vm = vms.own(DataViewModel(repo, prefs, docs, clock, restoreSettings = { throw java.io.IOException("disk full") }) {
             restoredTracking += it
-        }
+        })
         vm.backup(uri("b.json")).join()
         repo.saveVehicle(Vehicle(0, "Extra", VehicleType.CAR, 40.0, 0.0))
         vm.restore(uri("b.json")).join()

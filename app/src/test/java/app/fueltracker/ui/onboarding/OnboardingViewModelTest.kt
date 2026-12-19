@@ -10,6 +10,7 @@ import app.fueltracker.data.Repository
 import com.google.common.truth.Truth.assertThat
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.runBlocking
+import app.fueltracker.testing.TestViewModels
 import org.junit.After
 import org.junit.Before
 import org.junit.Test
@@ -19,6 +20,7 @@ import java.util.UUID
 
 @RunWith(RobolectricTestRunner::class)
 class OnboardingViewModelTest {
+    private val vms = TestViewModels()
     private lateinit var db: AppDatabase
     private lateinit var prefs: Prefs
     private lateinit var repo: Repository
@@ -30,10 +32,10 @@ class OnboardingViewModelTest {
         db = AppDatabase.inMemory(ctx)
         prefs = Prefs(ctx, "prefs-${UUID.randomUUID()}")
         repo = Repository(db, prefs)
-        vm = OnboardingViewModel(repo, prefs)
+        vm = vms.own(OnboardingViewModel(repo, prefs))
     }
 
-    @After fun tearDown() = db.close()
+    @After fun tearDown() { vms.clear(); db.close() }
 
     @Test
     fun defaultsAreMotorbikeAndServicePrefilled() {
