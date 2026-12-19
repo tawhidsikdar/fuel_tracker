@@ -17,7 +17,7 @@ data class ActiveRide(val auto: Boolean, val start: Instant)
  * [IDLE_DETECTED] while Activity Recognition still says we are riding (a traffic jam), else [IDLE].
  */
 class RideSession(val auto: Boolean, val start: Instant) {
-    private val distance = RideDistance()
+    private val distance = RideDistance(notBefore = start)
     private val recent = ArrayDeque<LocationFix>()
 
     val km: Double get() = distance.km

@@ -107,4 +107,45 @@ class RideDistanceTest {
         for (i in 0..10) r.add(fix(i * 5L, i * 4.0))
         assertThat(r.km).isWithin(0.002).of(0.032)
     }
+
+    // --- stale first fix (final review M6) ---
+
+    @Test fun fixFromBeforeTheRideStartIsRejected() {
+        val r = RideDistance(notBefore = t0)
+        // A cached fix from ten minutes before the ride, far away, must not become the anchor.
+        assertThat(r.add(fix(-600, 5000.0))).isFalse()
+        assertThat(r.lastFixTime).isNull()
+        assertThat(r.add(fix(0, 0.0))).isTrue()
+        assertThat(r.add(fix(10, 100.0))).isTrue()
+        assertThat(r.km).isWithin(0.001).of(0.1)
+    }
+
+    @Test fun fixWithinTheClockGraceBeforeStartIsAccepted() {
+        val r = RideDistance(notBefore = t0)
+        assertThat(r.add(fix(-RideDistance.START_GRACE.seconds, 0.0))).isTrue()
+    }
+
+    @Test fun anchorIsReseededAfterThreeAgreeingRejectedFixes() {
+        val r = RideDistance()
+        // A stale, far-away first fix: every real fix after it looks like a 5 km jump.
+        assertThat(r.add(fix(0, -5000.0))).isTrue()
+        assertThat(r.add(fix(10, 0.0))).isFalse()
+        assertThat(r.add(fix(15, 50.0))).isFalse()
+        assertThat(r.add(fix(20, 100.0))).isTrue() // third agreeing fix: re-seeded from the first of them
+        assertThat(r.lastFixTime).isEqualTo(t0.plusSeconds(20))
+        assertThat(r.km).isWithin(0.002).of(0.1) // 0 -> 100 m counted, the jump is not
+        assertThat(r.add(fix(25, 150.0))).isTrue()
+        assertThat(r.km).isWithin(0.002).of(0.15)
+    }
+
+    @Test fun scatteredGlitchesDoNotReseed() {
+        val r = RideDistance()
+        r.add(fix(0, 0.0))
+        assertThat(r.add(fix(5, 3000.0))).isFalse()
+        assertThat(r.add(fix(10, -3000.0))).isFalse() // does not agree with the previous glitch
+        assertThat(r.add(fix(15, 3000.0))).isFalse()
+        assertThat(r.lastFixTime).isEqualTo(t0)
+        assertThat(r.add(fix(20, 100.0))).isTrue()
+        assertThat(r.km).isWithin(0.001).of(0.1)
+    }
 }
