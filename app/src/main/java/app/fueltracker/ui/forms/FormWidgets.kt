@@ -5,6 +5,7 @@ import androidx.compose.foundation.layout.defaultMinSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.text.KeyboardOptions
+import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
 import androidx.compose.material3.DatePicker
 import androidx.compose.material3.DatePickerDialog
@@ -13,17 +14,24 @@ import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
+import androidx.compose.material3.TimePicker
 import androidx.compose.material3.rememberDatePickerState
+import androidx.compose.material3.rememberTimePickerState
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
+import android.text.format.DateFormat
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.unit.dp
 import java.time.Instant
 import java.time.LocalDate
+import java.time.LocalTime
+import java.time.format.DateTimeFormatter
 import java.time.ZoneOffset
 
 /** Minimum touch target height used by every tappable form control. */
@@ -77,6 +85,41 @@ internal fun DateField(date: LocalDate, enabled: Boolean, onChange: (LocalDate) 
         ) { DatePicker(picker) }
     }
 }
+
+/** Time of day, to the minute; the button shows "Time: 08:42". */
+@OptIn(androidx.compose.material3.ExperimentalMaterial3Api::class)
+@Composable
+internal fun TimeField(time: LocalTime, enabled: Boolean, onChange: (LocalTime) -> Unit) {
+    var open by remember { mutableStateOf(false) }
+    val context = LocalContext.current
+    OutlinedButton(
+        onClick = { open = true }, enabled = enabled,
+        modifier = Modifier.fillMaxWidth().then(FormTarget).testTag("time-field"),
+    ) {
+        Text("Time: " + time.format(HOUR_MINUTE))
+    }
+    if (open) {
+        val picker = rememberTimePickerState(time.hour, time.minute, is24Hour = DateFormat.is24HourFormat(context))
+        AlertDialog(
+            onDismissRequest = { open = false },
+            confirmButton = {
+                TextButton(
+                    onClick = {
+                        val picked = LocalTime.of(picker.hour, picker.minute)
+                        // Keep the stored seconds when the minute did not change (an edit that only reopened the dialog).
+                        if (picked != time.withSecond(0).withNano(0)) onChange(picked)
+                        open = false
+                    },
+                    modifier = FormTarget,
+                ) { Text("OK") }
+            },
+            dismissButton = { TextButton(onClick = { open = false }, modifier = FormTarget) { Text("Cancel") } },
+            text = { TimePicker(picker) },
+        )
+    }
+}
+
+private val HOUR_MINUTE: DateTimeFormatter = DateTimeFormatter.ofPattern("HH:mm")
 
 @Composable
 internal fun FormButtons(enabled: Boolean, onSave: () -> Unit, onDelete: (() -> Unit)?) {

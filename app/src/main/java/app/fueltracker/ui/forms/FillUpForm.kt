@@ -66,6 +66,7 @@ fun FillUpForm(vm: FillUpViewModel, onDone: () -> Unit) {
             supportingText = if (amountsError) "Fill in any two of litres, price and total" else null,
         )
         DateField(s.date, enabled, vm::onDate)
+        TimeField(s.time, enabled, vm::onTime)
         Column {
             OutlinedTextField(
                 s.station, vm::onStation, label = { Text("Station (optional)") }, singleLine = true, enabled = enabled,

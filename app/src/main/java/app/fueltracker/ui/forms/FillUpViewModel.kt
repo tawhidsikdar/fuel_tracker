@@ -19,8 +19,11 @@ import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
+import app.fueltracker.notify.Notifier
+import java.time.Clock
 import java.time.LocalDate
 import java.time.LocalDateTime
+import java.time.LocalTime
 
 enum class FillUpField { ODOMETER, LITRES, PRICE, TOTAL }
 
@@ -38,6 +41,8 @@ data class FillUpFormState(
     val price: String = "",
     val total: String = "",
     val date: LocalDate = LocalDate.now(),
+    /** Time of day (§5.2: date and time, default now); shown to the minute. */
+    val time: LocalTime = LocalTime.now().withSecond(0).withNano(0),
     val full: Boolean = true,
     val missedPrevious: Boolean = false,
     val station: String = "",
@@ -62,8 +67,15 @@ class FillUpViewModel(
     private val prefs: Prefs,
     private val vehicleId: Long,
     private val editId: Long?,
+    clock: Clock = Clock.systemDefaultZone(),
+    /** Removes a refuel notification made stale by a new latest fill-up (null: nothing to cancel, e.g. tests). */
+    private val notifier: Notifier? = null,
 ) : ViewModel() {
-    private val _state = MutableStateFlow(FillUpFormState(isEdit = editId != null))
+    private val _state = MutableStateFlow(
+        LocalDateTime.now(clock).let { now ->
+            FillUpFormState(isEdit = editId != null, date = now.toLocalDate(), time = now.toLocalTime().withSecond(0).withNano(0))
+        },
+    )
     val state: StateFlow<FillUpFormState> = _state
 
     private var editing: FillUp? = null
@@ -103,6 +115,7 @@ class FillUpViewModel(
                     price = Units.priceField(existing.pricePerLitre, volumeUnit),
                     total = existing.totalCost.toFieldText(),
                     date = existing.time.toLocalDate(),
+                    time = existing.time.toLocalTime(),
                     full = existing.isFull,
                     missedPrevious = existing.missedPrevious,
                     station = existing.station.orEmpty(),
@@ -119,6 +132,7 @@ class FillUpViewModel(
     fun onPrice(v: String) = editAmount(FillUpField.PRICE, v)
     fun onTotal(v: String) = editAmount(FillUpField.TOTAL, v)
     fun onDate(v: LocalDate) = _state.update { it.copy(date = v) }
+    fun onTime(v: LocalTime) = _state.update { it.copy(time = v) }
     fun onFull(v: Boolean) = _state.update { it.copy(full = v) }
     fun onMissedPrevious(v: Boolean) = _state.update { it.copy(missedPrevious = v) }
     fun onStation(v: String) = _state.update { it.copy(station = v) }
@@ -191,8 +205,9 @@ class FillUpViewModel(
                 return FillUpSaveResult.NeedsConfirm("Odometer is lower than your last entry ($shown). Save anyway?")
             }
         }
-        val time = editing?.time?.with(s.date) ?: LocalDateTime.of(s.date, java.time.LocalTime.now().withNano(0))
-        repo.saveFillUp(
+        // An edit whose time was left alone keeps its stored seconds; the picker itself works to the minute.
+        val time = LocalDateTime.of(s.date, s.time)
+        val saved = repo.saveFillUp(
             FillUp(
                 id = editing?.id ?: 0L,
                 vehicleId = vehicleId,
@@ -208,6 +223,9 @@ class FillUpViewModel(
             ),
         )
         finished = true
+        // The refuel alert belongs to the latest fill-up; once this one is the latest, its notification is stale.
+        val latest = repo.fillUps(vehicleId).first().maxWithOrNull(compareBy<FillUp> { it.odometerKm }.thenBy { it.time })
+        if (latest?.id == saved) notifier?.cancelRefuel()
         return FillUpSaveResult.Saved
     }
 
@@ -228,7 +246,7 @@ class FillUpViewModel(
         fun factory(vehicleId: Long, editId: Long?) = viewModelFactory {
             initializer {
                 val c = (this[APPLICATION_KEY] as FuelTrackerApp).container
-                FillUpViewModel(c.repository, c.prefs, vehicleId, editId)
+                FillUpViewModel(c.repository, c.prefs, vehicleId, editId, c.clock, c.notifier)
             }
         }
     }

@@ -301,4 +301,62 @@ class FillUpViewModelTest {
         assertThat(newVm().state.value.odometerHint).isEqualTo("Last: 10,000 mi")
     }
 
+
+    // --- time of day (final review I3) and refuel notification (M4) ---
+
+    private val clock = java.time.Clock.fixed(java.time.Instant.parse("2026-12-16T08:42:31Z"), java.time.ZoneOffset.UTC)
+    private val notifier = app.fueltracker.notify.RecordingNotifier()
+
+    private suspend fun clockedVm(editId: Long? = null) =
+        vms.own(FillUpViewModel(repo, prefs, vehicleId, editId, clock, notifier)).also { it.load() }
+
+    @Test
+    fun newFillUpDefaultsToNowAndSavesTheChosenTime(): Unit = runBlocking {
+        val vm = clockedVm()
+        assertThat(vm.state.value.date).isEqualTo(LocalDate.of(2026, 12, 16))
+        assertThat(vm.state.value.time).isEqualTo(java.time.LocalTime.of(8, 42))
+        vm.onOdometer("18000"); vm.onLitres("2"); vm.onPrice("120")
+        vm.onTime(java.time.LocalTime.of(7, 15))
+        assertThat(vm.save()).isEqualTo(FillUpSaveResult.Saved)
+        assertThat(repo.fillUps(vehicleId).first().single().time).isEqualTo(LocalDateTime.of(2026, 12, 16, 7, 15))
+    }
+
+    @Test
+    fun editLoadsTheStoredTimeAndKeepsItWhenUntouched(): Unit = runBlocking {
+        val id = repo.saveFillUp(fill(17880.0).copy(time = LocalDateTime.of(2026, 1, 1, 18, 5, 59)))
+        val vm = clockedVm(id)
+        assertThat(vm.state.value.time.hour).isEqualTo(18)
+        assertThat(vm.state.value.time.minute).isEqualTo(5)
+        vm.onDate(LocalDate.of(2026, 1, 2))
+        assertThat(vm.save()).isEqualTo(FillUpSaveResult.Saved)
+        assertThat(repo.fillUps(vehicleId).first().single().time).isEqualTo(LocalDateTime.of(2026, 1, 2, 18, 5, 59))
+    }
+
+    @Test
+    fun editedTimeIsSaved(): Unit = runBlocking {
+        val id = repo.saveFillUp(fill(17880.0))
+        val vm = clockedVm(id)
+        vm.onTime(java.time.LocalTime.of(6, 30))
+        assertThat(vm.save()).isEqualTo(FillUpSaveResult.Saved)
+        assertThat(repo.fillUps(vehicleId).first().single().time).isEqualTo(LocalDateTime.of(2026, 1, 1, 6, 30))
+    }
+
+    @Test
+    fun savingTheLatestFillUpRemovesTheRefuelNotification(): Unit = runBlocking {
+        repo.saveFillUp(fill(17880.0))
+        val vm = clockedVm()
+        vm.onOdometer("18200"); vm.onLitres("2"); vm.onPrice("120")
+        assertThat(vm.save()).isEqualTo(FillUpSaveResult.Saved)
+        assertThat(notifier.cancelledRefuels).isEqualTo(1)
+    }
+
+    @Test
+    fun savingABackdatedFillUpLeavesTheRefuelNotification(): Unit = runBlocking {
+        repo.saveFillUp(fill(17880.0, day = 5))
+        val vm = clockedVm()
+        vm.onOdometer("17500"); vm.onLitres("2"); vm.onPrice("120")
+        vm.onDate(LocalDate.of(2026, 1, 2))
+        assertThat(vm.save(confirmed = true)).isEqualTo(FillUpSaveResult.Saved)
+        assertThat(notifier.cancelledRefuels).isEqualTo(0)
+    }
 }
