@@ -1,5 +1,3 @@
-import java.util.Base64
-
 plugins {
     alias(libs.plugins.android.application)
     alias(libs.plugins.kotlin.android)
@@ -15,24 +13,23 @@ android {
         applicationId = "app.fueltracker"
         minSdk = 26
         targetSdk = 35
-        versionCode = 1
-        versionName = "0.1.0"
+        versionCode = (System.getenv("VERSION_CODE") ?: "1").toIntOrNull()?.takeIf { it > 0 }
+            ?: throw GradleException("VERSION_CODE must be a positive integer")
+        versionName = System.getenv("VERSION_NAME")?.takeIf { it.isNotBlank() } ?: "0.1.0"
     }
 
-    // Release signing comes from env vars (CI secrets). Without them the release build
-    // still configures but is left unsigned; it never falls back to the debug key.
-    val keystoreBase64 = System.getenv("KEYSTORE_BASE64")?.takeIf { it.isNotBlank() }
+    // Release signing comes from env vars (CI decodes the keystore and passes its path).
+    // Without them the release build still configures but is left unsigned; it never
+    // falls back to the debug key.
+    val keystorePath = System.getenv("KEYSTORE_PATH")?.takeIf { it.isNotBlank() }
     val keystorePassword = System.getenv("KEYSTORE_PASSWORD")?.takeIf { it.isNotBlank() }
     val keyAliasEnv = System.getenv("KEY_ALIAS")?.takeIf { it.isNotBlank() }
     val keyPasswordEnv = System.getenv("KEY_PASSWORD")?.takeIf { it.isNotBlank() }
-    val hasReleaseSigning = listOf(keystoreBase64, keystorePassword, keyAliasEnv, keyPasswordEnv).all { it != null }
+    val hasReleaseSigning = listOf(keystorePath, keystorePassword, keyAliasEnv, keyPasswordEnv).all { it != null }
 
     if (hasReleaseSigning) {
-        val keystoreFile = layout.buildDirectory.file("release.keystore").get().asFile
-        keystoreFile.parentFile.mkdirs()
-        keystoreFile.writeBytes(
-            Base64.getMimeDecoder().decode(keystoreBase64!!.trim()),
-        )
+        val keystoreFile = file(keystorePath!!)
+        require(keystoreFile.isFile) { "KEYSTORE_PATH is set but no keystore file exists at $keystorePath" }
         signingConfigs {
             create("release") {
                 storeFile = keystoreFile

@@ -38,4 +38,12 @@ One-off setup (the owner does this):
    `KEY_ALIAS` (`fueltracker`) and `KEY_PASSWORD`.
 4. Release: `git tag v0.1.0 && git push origin v0.1.0`.
 
-Without those environment variables the release build still configures but is unsigned.
+The workflow decodes `KEYSTORE_BASE64` to `$RUNNER_TEMP/release.keystore`, failing early if it
+is not valid base64, and passes `KEYSTORE_PATH`, `KEYSTORE_PASSWORD`, `KEY_ALIAS` and
+`KEY_PASSWORD` to Gradle. `versionName` is the tag without its `v` (`VERSION_NAME`);
+`versionCode` is the workflow run number (`VERSION_CODE`), which always increases, so each
+release can install over the previous one. Both default to `0.1.0` / `1` locally.
+
+Local release build: set `KEYSTORE_PATH` (path to a local keystore) plus the three other
+variables. If they are absent the release is unsigned; if `KEYSTORE_PATH` is set but the file
+is missing the build fails.

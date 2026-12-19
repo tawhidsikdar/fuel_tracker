@@ -10,22 +10,7 @@ permissions:
 jobs:
   release:
     runs-on: ubuntu-latest
-    env:
-      KEYSTORE_BASE64: ${{ secrets.KEYSTORE_BASE64 }}
-      KEYSTORE_PASSWORD: ${{ secrets.KEYSTORE_PASSWORD }}
-      KEY_ALIAS: ${{ secrets.KEY_ALIAS }}
-      KEY_PASSWORD: ${{ secrets.KEY_PASSWORD }}
     steps:
-      - name: Check signing secrets
-        run: |
-          missing=0
-          for v in KEYSTORE_BASE64 KEYSTORE_PASSWORD KEY_ALIAS KEY_PASSWORD; do
-            if [ -z "${!v}" ]; then
-              echo "::error::Repository secret $v is not set; cannot sign the release (see README, Releases)."
-              missing=1
-            fi
-          done
-          exit $missing
       - uses: actions/checkout@v4
       - uses: actions/setup-java@v4
         with:
@@ -35,10 +20,48 @@ jobs:
       - name: Install SDK packages
         run: sdkmanager "platforms;android-35" "build-tools;35.0.0"
       - uses: gradle/actions/setup-gradle@v4
-      - name: Test and assemble signed release
-        run: ./gradlew :core:test :app:testDebugUnitTest :app:assembleRelease
-      - name: Name the APK
-        run: cp app/build/outputs/apk/release/app-release.apk "fuel-tracker-${{ github.ref_name }}.apk"
+      - name: Test (no secrets)
+        run: ./gradlew :core:test :app:testDebugUnitTest
+      - name: Decode keystore
+        env:
+          KEYSTORE_BASE64: ${{ secrets.KEYSTORE_BASE64 }}
+          KEYSTORE_PASSWORD: ${{ secrets.KEYSTORE_PASSWORD }}
+          KEY_ALIAS: ${{ secrets.KEY_ALIAS }}
+          KEY_PASSWORD: ${{ secrets.KEY_PASSWORD }}
+        run: |
+          missing=0
+          for v in KEYSTORE_BASE64 KEYSTORE_PASSWORD KEY_ALIAS KEY_PASSWORD; do
+            if [ -z "${!v}" ]; then
+              echo "::error::Repository secret $v is not set; cannot sign the release (see README, Releases)."
+              missing=1
+            fi
+          done
+          [ "$missing" = 0 ] || exit 1
+          if ! printf '%s' "$KEYSTORE_BASE64" | base64 -d > "$RUNNER_TEMP/release.keystore"; then
+            echo "::error::KEYSTORE_BASE64 is not valid base64."
+            exit 1
+          fi
+          if [ ! -s "$RUNNER_TEMP/release.keystore" ]; then
+            echo "::error::KEYSTORE_BASE64 decoded to an empty file."
+            exit 1
+          fi
+      - name: Build signed release
+        env:
+          KEYSTORE_PATH: ${{ runner.temp }}/release.keystore
+          KEYSTORE_PASSWORD: ${{ secrets.KEYSTORE_PASSWORD }}
+          KEY_ALIAS: ${{ secrets.KEY_ALIAS }}
+          KEY_PASSWORD: ${{ secrets.KEY_PASSWORD }}
+          TAG: ${{ github.ref_name }}
+          RUN_NUMBER: ${{ github.run_number }}
+        run: |
+          export VERSION_NAME="${TAG#v}"
+          export VERSION_CODE="$RUN_NUMBER"
+          ./gradlew :app:assembleRelease
+          cp app/build/outputs/apk/release/app-release.apk "fuel-tracker-$TAG.apk"
+          echo "APK=fuel-tracker-$TAG.apk" >> "$GITHUB_ENV"
       - uses: softprops/action-gh-release@v2
         with:
-          files: fuel-tracker-${{ github.ref_name }}.apk
+          files: ${{ env.APK }}
+      - name: Remove keystore
+        if: always()
+        run: rm -f "$RUNNER_TEMP/release.keystore"
