@@ -39,7 +39,7 @@ class Converters {
         ReminderEntity::class, RideEntity::class, TrackingPeriodEntity::class,
     ],
     version = 2,
-    exportSchema = false,
+    exportSchema = true,
 )
 @TypeConverters(Converters::class)
 abstract class AppDatabase : RoomDatabase() {

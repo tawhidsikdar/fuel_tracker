@@ -3,6 +3,12 @@ plugins {
     alias(libs.plugins.kotlin.android)
     alias(libs.plugins.kotlin.compose)
     alias(libs.plugins.ksp)
+    alias(libs.plugins.room)
+}
+
+// Exported Room schemas: reviewed in git and read by the migration tests.
+room {
+    schemaDirectory("$projectDir/schemas")
 }
 
 android {
@@ -57,6 +63,9 @@ android {
     testOptions {
         unitTests.isIncludeAndroidResources = true
     }
+
+    // MigrationTestHelper reads the exported schemas from the test assets.
+    sourceSets.getByName("test").assets.srcDir("$projectDir/schemas")
 
     buildFeatures {
         compose = true
