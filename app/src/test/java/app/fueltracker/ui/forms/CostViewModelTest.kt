@@ -183,4 +183,18 @@ class CostViewModelTest {
         assertThat(newVm(saved.id).state.value.odometer).isEqualTo("100")
     }
 
+
+    @Test
+    fun editingARepeatingOriginKeepsItsGeneratedThroughDate(): Unit = runBlocking {
+        val id = repo.saveCost(
+            app.fueltracker.core.model.Cost(0, vehicleId, LocalDate.of(2026, 1, 5), categoryId("Insurance"), null, 90.0,
+                null, null, 1, null, repeatGeneratedThrough = LocalDate.of(2026, 11, 5)),
+        )
+        val vm = newVm(id)
+        vm.onDate(LocalDate.of(2025, 6, 5))
+        assertThat(vm.save()).isEqualTo(CostSaveResult.Saved(null))
+        val saved = repo.costs(vehicleId).first().single()
+        assertThat(saved.date).isEqualTo(LocalDate.of(2025, 6, 5))
+        assertThat(saved.repeatGeneratedThrough).isEqualTo(LocalDate.of(2026, 11, 5))
+    }
 }
