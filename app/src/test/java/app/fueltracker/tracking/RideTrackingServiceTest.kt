@@ -508,4 +508,16 @@ class RideTrackingServiceTest {
         )
         org.robolectric.shadows.ShadowLooper.idleMainLooper()
     }
+
+    @Test
+    fun aFailedTransitionRegistrationClosesTheTrackingPeriod(): Unit = runBlocking {
+        c.repository.closeOpenTrackingPeriod(t0)
+        transitions.failRegistration = true
+        c.tracking.reconcile()
+        // No rides can be detected: the open period is closed, so the days ahead are estimated from the average.
+        await(message = "period closed") { runBlocking { c.repository.trackingPeriods().first().none { it.end == null } } }
+        transitions.failRegistration = false
+        c.tracking.reconcile()
+        assertThat(c.repository.trackingPeriods().first().count { it.end == null }).isEqualTo(1)
+    }
 }

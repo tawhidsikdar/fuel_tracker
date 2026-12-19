@@ -13,7 +13,8 @@ import com.google.android.gms.location.DetectedActivity
 
 /** Registration for activity transitions, behind an interface so tests can fake it. */
 interface TransitionRegistration {
-    fun register()
+    /** Asks for transition updates. [onFailure] runs if the request fails (now or later, on any thread). */
+    fun register(onFailure: () -> Unit)
     fun unregister()
 }
 
@@ -42,13 +43,17 @@ object TransitionRegistrar {
     }
 
     @SuppressLint("MissingPermission") // callers check ACTIVITY_RECOGNITION first; a SecurityException is caught
-    fun register(context: Context) {
+    fun register(context: Context, onFailure: () -> Unit = {}) {
         try {
             ActivityRecognition.getClient(context)
                 .requestActivityTransitionUpdates(request, pendingIntent(context))
-                .addOnFailureListener { Log.w(TAG, "Transition registration failed", it) }
+                .addOnFailureListener {
+                    Log.w(TAG, "Transition registration failed", it)
+                    onFailure()
+                }
         } catch (e: SecurityException) {
             Log.w(TAG, "No activity recognition permission", e)
+            onFailure()
         }
     }
 
@@ -64,7 +69,7 @@ object TransitionRegistrar {
     }
 
     fun asRegistration(context: Context) = object : TransitionRegistration {
-        override fun register() = register(context)
+        override fun register(onFailure: () -> Unit) = register(context, onFailure)
         override fun unregister() = unregister(context)
     }
 }

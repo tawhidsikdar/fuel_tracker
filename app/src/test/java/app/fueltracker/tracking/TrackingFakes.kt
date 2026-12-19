@@ -30,7 +30,12 @@ class FakeLocationSource : LocationSource {
 class FakeTransitions : TransitionRegistration {
     @Volatile var registered = false
     @Volatile var registerCount = 0
-    override fun register() { registered = true; registerCount++ }
+    /** When set, the next registrations fail (reported through the failure callback, as Play Services does). */
+    @Volatile var failRegistration = false
+    override fun register(onFailure: () -> Unit) {
+        registerCount++
+        if (failRegistration) onFailure() else registered = true
+    }
     override fun unregister() { registered = false }
 }
 

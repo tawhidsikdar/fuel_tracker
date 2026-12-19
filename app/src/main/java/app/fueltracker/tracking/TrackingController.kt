@@ -6,7 +6,11 @@ import android.util.Log
 import androidx.core.content.ContextCompat
 import app.fueltracker.AppContainer
 import app.fueltracker.core.model.TrackingPeriod
+import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.flow.first
+import kotlinx.coroutines.launch
 import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
 
@@ -38,11 +42,28 @@ class TrackingController(private val context: Context, private val c: AppContain
             return
         }
         if (freshRegistration) forgetEnteredActivities()
-        c.transitions.register()
+        c.transitions.register(onFailure = ::registrationFailed)
         if (c.repository.trackingPeriods().first().none { it.end == null }) {
             c.repository.saveTrackingPeriod(TrackingPeriod(now(), null))
         }
         if (p.permissionLostNotified) c.prefs.setPermissionLostNotified(false)
+    }
+
+    /** Work started by a failure callback; it outlives the caller. */
+    private val scope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
+
+    /**
+     * Activity Recognition refused the registration: no rides will be detected, so the open tracking period is
+     * closed and the days ahead are estimated from the average (§6.4) instead of counted as tracked with no rides.
+     * Waits for [lock], so a period opened by the reconcile that asked is closed after it. The next reconcile
+     * (app start, daily check) tries again and opens a new period.
+     */
+    private fun registrationFailed() {
+        scope.launch {
+            lock.withLock {
+                if (c.prefs.data.first().trackingEnabled) c.repository.closeOpenTrackingPeriod(now())
+            }
+        }
     }
 
     /** The Settings switch. Returns false, changing nothing, when switching on without the permissions. */
