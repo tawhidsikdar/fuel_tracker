@@ -1,6 +1,7 @@
 package app.fueltracker.ui.common
 
 import app.fueltracker.ui.common.launchUi
+import app.fueltracker.data.activeVehicle
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.defaultMinSize
@@ -40,7 +41,7 @@ fun VehicleSwitcher(repository: Repository, prefs: Prefs, modifier: Modifier = M
     val data by prefs.data.collectAsState(initial = null)
     val scope = rememberCoroutineScope()
     val active = vehicles.filter { !it.archived }
-    val selected: Vehicle? = active.firstOrNull { it.id == data?.selectedVehicleId } ?: active.firstOrNull()
+    val selected: Vehicle? = activeVehicle(vehicles, data?.selectedVehicleId)
     var open by remember { mutableStateOf(false) }
 
     Row(

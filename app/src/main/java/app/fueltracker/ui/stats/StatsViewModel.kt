@@ -1,6 +1,7 @@
 package app.fueltracker.ui.stats
 
 import androidx.lifecycle.ViewModel
+import app.fueltracker.data.activeVehicle
 import androidx.lifecycle.ViewModelProvider.AndroidViewModelFactory.Companion.APPLICATION_KEY
 import androidx.lifecycle.viewModelScope
 import androidx.lifecycle.viewmodel.initializer
@@ -86,10 +87,8 @@ class StatsViewModel(private val repo: Repository, private val prefs: Prefs, pri
 
     private class Records(val vehicle: Vehicle?, val fillUps: List<FillUp>, val costs: List<Cost>, val categories: List<CostCategory>)
 
-    private val vehicle: Flow<Vehicle?> = combine(prefs.data, repo.vehicles()) { p, vehicles ->
-        val active = vehicles.filter { !it.archived }
-        active.firstOrNull { it.id == p.selectedVehicleId } ?: active.firstOrNull()
-    }.distinctUntilChanged()
+    private val vehicle: Flow<Vehicle?> = combine(prefs.data, repo.vehicles()) { p, vehicles -> activeVehicle(vehicles, p.selectedVehicleId) }
+        .distinctUntilChanged()
 
     @OptIn(ExperimentalCoroutinesApi::class)
     private val records: Flow<Records> = vehicle.flatMapLatest { v ->
@@ -207,7 +206,7 @@ class StatsViewModel(private val repo: Repository, private val prefs: Prefs, pri
         val Factory = viewModelFactory {
             initializer {
                 val c = (this[APPLICATION_KEY] as FuelTrackerApp).container
-                StatsViewModel(c.repository, c.prefs, Clock.systemDefaultZone())
+                StatsViewModel(c.repository, c.prefs, c.clock)
             }
         }
     }

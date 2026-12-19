@@ -1,6 +1,7 @@
 package app.fueltracker.ui.log
 
 import androidx.lifecycle.ViewModel
+import app.fueltracker.data.activeVehicle
 import androidx.lifecycle.ViewModelProvider.AndroidViewModelFactory.Companion.APPLICATION_KEY
 import androidx.lifecycle.viewModelScope
 import androidx.lifecycle.viewmodel.initializer
@@ -48,10 +49,8 @@ sealed class LogRow {
 
 class LogViewModel(private val repo: Repository, private val prefs: Prefs) : ViewModel() {
 
-    private val vehicle: Flow<Vehicle?> = combine(prefs.data, repo.vehicles()) { p, vehicles ->
-        val active = vehicles.filter { !it.archived }
-        active.firstOrNull { it.id == p.selectedVehicleId } ?: active.firstOrNull()
-    }.distinctUntilChanged()
+    private val vehicle: Flow<Vehicle?> = combine(prefs.data, repo.vehicles()) { p, vehicles -> activeVehicle(vehicles, p.selectedVehicleId) }
+        .distinctUntilChanged()
 
     private data class Records(val fillUps: List<FillUp>, val costs: List<Cost>, val categories: List<CostCategory>)
 
