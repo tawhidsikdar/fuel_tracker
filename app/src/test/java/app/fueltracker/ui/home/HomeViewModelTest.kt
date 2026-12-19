@@ -212,4 +212,17 @@ class HomeViewModelTest {
         val ui = newVm().await { it.fuelFraction != null }
         assertThat(ui.fuelFraction).isWithin(0.01).of(0.301)
     }
+
+    @Test
+    fun anUntrackedVehicleIgnoresTheTrackingPeriods(): Unit = runBlocking {
+        val bike = HomeFixture.load(repo).vehicleId // tracking period open since 1 Nov
+        val car = repo.saveVehicle(Vehicle(0, "Car", VehicleType.CAR, 40.0, null))
+        repo.saveFillUp(HomeFixture.fill(LocalDate.of(2026, 12, 1), 1000.0, 5.0, 50.0, true, car))
+        repo.saveFillUp(HomeFixture.fill(LocalDate.of(2026, 12, 11), 1100.0, 5.0, 50.0, true, car))
+        prefs.setTrackedVehicleId(bike)
+        prefs.setSelectedVehicleId(car)
+        // 10 km a day, 12..15 Dec are estimated: 1,140 km (with the bike's periods it would stay at 1,100).
+        val ui = newVm().await { it.vehicleName == "Car" && it.odometerKm != null }
+        assertThat(ui.odometerKm!!).isWithin(1e-6).of(1140.0)
+    }
 }

@@ -95,6 +95,12 @@ interface ReminderDao {
     @Query("SELECT * FROM reminder")
     suspend fun getAll(): List<ReminderEntity>
 
+    @Query("UPDATE reminder SET notifiedSoon = 1 WHERE id = :id")
+    suspend fun setNotifiedSoon(id: Long)
+
+    @Query("UPDATE reminder SET notifiedDue = 1 WHERE id = :id")
+    suspend fun setNotifiedDue(id: Long)
+
     @Insert suspend fun insert(e: ReminderEntity): Long
     @Insert suspend fun insertAll(e: List<ReminderEntity>)
     @Update suspend fun update(e: ReminderEntity)

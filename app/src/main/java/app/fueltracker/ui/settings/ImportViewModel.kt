@@ -14,6 +14,7 @@ import app.fueltracker.core.io.ImportPlan
 import app.fueltracker.core.io.ImportedVehicle
 import app.fueltracker.core.model.Vehicle
 import app.fueltracker.data.DistanceUnit
+import app.fueltracker.data.DataWriteLock
 import app.fueltracker.data.Prefs
 import app.fueltracker.data.Repository
 import app.fueltracker.data.activeVehicle
@@ -204,21 +205,8 @@ class ImportViewModel(
             s.copy(importing = true).also { _state.value = it }
         }
         try {
-            val before = repo.vehicles().first()
-            val p = prefs.data.first()
-            val ids = preview.items.map { item ->
-                val (plan, _) = plan(item.parsed, item.fileWarnings)
-                val startKm = if (item.startOdometer == item.loadedStartOdometer && item.existingStartOdometerKm != null) {
-                    item.existingStartOdometerKm
-                } else {
-                    Units.toKm(item.startOdometer.toOdometer()!!, distanceUnit)
-                }
-                repo.applyImport(plan, startKm, plan.lastOilChange.takeIf { item.setOilChange }, LocalDate.now(clock))
-            }
-            val first = ids.first()
-            if (activeVehicle(before, p.selectedVehicleId) == null) prefs.setSelectedVehicleId(first)
-            if (trackedVehicle(before, p.trackedVehicleId, p.selectedVehicleId) == null) prefs.setTrackedVehicleId(first)
-            _state.value = ImportState.Done(first)
+            // Under the data lock, so the daily check or a ride being saved never sees a half-applied import.
+            DataWriteLock.withLock { save(preview) }
         } catch (e: CancellationException) {
             _state.value = preview // not saved, or only partly: let the owner try again
             throw e
@@ -226,6 +214,24 @@ class ImportViewModel(
             Log.w(TAG, "Import failed", e)
             _state.value = ImportState.Error("Import failed: ${e.message ?: e.javaClass.simpleName}")
         }
+    }
+
+    private suspend fun save(preview: ImportState.Preview) {
+        val before = repo.vehicles().first()
+        val p = prefs.data.first()
+        val ids = preview.items.map { item ->
+            val (plan, _) = plan(item.parsed, item.fileWarnings)
+            val startKm = if (item.startOdometer == item.loadedStartOdometer && item.existingStartOdometerKm != null) {
+                item.existingStartOdometerKm
+            } else {
+                Units.toKm(item.startOdometer.toOdometer()!!, distanceUnit)
+            }
+            repo.applyImport(plan, startKm, plan.lastOilChange.takeIf { item.setOilChange }, LocalDate.now(clock))
+        }
+        val first = ids.first()
+        if (activeVehicle(before, p.selectedVehicleId) == null) prefs.setSelectedVehicleId(first)
+        if (trackedVehicle(before, p.trackedVehicleId, p.selectedVehicleId) == null) prefs.setTrackedVehicleId(first)
+        _state.value = ImportState.Done(first)
     }
 
     /** Back to choosing files, after an error. */

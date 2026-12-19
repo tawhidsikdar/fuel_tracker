@@ -19,6 +19,8 @@ import app.fueltracker.core.model.Ride
 import app.fueltracker.core.model.TrackingPeriod
 import app.fueltracker.core.model.Vehicle
 import app.fueltracker.data.Odometer
+import app.fueltracker.data.activeVehicle
+import app.fueltracker.data.trackedVehicle
 import app.fueltracker.data.PrefsData
 import app.fueltracker.ui.common.Format
 import kotlinx.coroutines.ExperimentalCoroutinesApi
@@ -83,17 +85,17 @@ class HomeViewModel(
 
     @OptIn(ExperimentalCoroutinesApi::class)
     val ui: StateFlow<HomeUi> = combine(prefs.data, repo.vehicles()) { p, vehicles ->
-        val active = vehicles.filter { !it.archived }
-        active.firstOrNull { it.id == p.selectedVehicleId } ?: active.firstOrNull()
+        val vehicle = activeVehicle(vehicles, p.selectedVehicleId)
+        vehicle to (vehicle != null && vehicle.id == trackedVehicle(vehicles, p.trackedVehicleId, p.selectedVehicleId)?.id)
     }
         .distinctUntilChanged()
-        .flatMapLatest { vehicle ->
+        .flatMapLatest { (vehicle, tracked) ->
             if (vehicle == null) {
                 prefs.data.map { HomeUi(vehicleName = NO_VEHICLE, currency = it.currency, distanceUnit = it.distanceUnit, economyUnit = it.units) }
             } else {
                 combine(
                     repo.fillUps(vehicle.id), repo.costs(vehicle.id), repo.reminders(vehicle.id),
-                    repo.rides(vehicle.id), repo.trackingPeriods(),
+                    repo.rides(vehicle.id), Odometer.periodsFlow(repo, tracked),
                 ) { f, c, r, rides, periods -> Records(f, c, r, rides, periods) }
                     .combine(prefs.data) { records, p -> build(vehicle, records, p) }
             }
@@ -151,7 +153,7 @@ class HomeViewModel(
         val Factory = viewModelFactory {
             initializer {
                 val app = this[APPLICATION_KEY] as FuelTrackerApp
-                HomeViewModel(app.container.repository, app.container.prefs, Clock.systemDefaultZone(), AndroidPermissionChecker(app))
+                HomeViewModel(app.container.repository, app.container.prefs, app.container.clock, app.container.permissions)
             }
         }
     }

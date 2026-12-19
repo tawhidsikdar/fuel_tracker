@@ -230,4 +230,77 @@ class ChecksTest {
         run()
         assertThat(copies()).hasSize(3)
     }
+
+    // --- M2: tracking periods only for the tracked vehicle ---
+
+    @Test
+    fun anUntrackedVehicleIsEstimatedFromItsAverageEveryDay(): Unit = runBlocking {
+        // The fixture's tracking period is open since 1 Nov, for the tracked bike. A second vehicle, not tracked,
+        // was read at 1,000 km on 1 Dec and 1,100 km on 11 Dec (10 km a day): on 16 Dec it is about 1,140 km.
+        val car = repo.saveVehicle(Vehicle(0, "Car", VehicleType.CAR, 40.0, null))
+        prefs.setTrackedVehicleId(vehicleId)
+        repo.saveCost(Cost(0, car, LocalDate.of(2026, 12, 1), 1, null, 1.0, 1000.0, null, null, null))
+        repo.saveCost(Cost(0, car, LocalDate.of(2026, 12, 11), 1, null, 1.0, 1100.0, null, null, null))
+        repo.ensureBuiltInReminders(car)
+        val service = repo.reminders(car).first().first { it.kind == ReminderKind.SERVICE }
+        // Due at 1,420 km; soon from 1,120. Only the off-day estimate (1,140) makes it "soon".
+        repo.saveReminder(service.copy(intervalKm = 420.0, intervalMonths = null, lastDoneOdometerKm = 1000.0, lastDoneDate = LocalDate.of(2026, 12, 1)))
+        run()
+        assertThat(notifier.reminders.filter { it.first.vehicleId == car }.map { it.second }).containsExactly(DueState.SOON)
+    }
+
+    // --- M3: targeted flag writes ---
+
+    @Test
+    fun aReminderEditMadeWhileNotifyingIsNotOverwritten(): Unit = runBlocking {
+        repo.saveReminder(oil().copy(intervalKm = 1000.0)) // 120 km left: soon
+        val editing = object : Notifier by notifier {
+            override fun reminder(r: app.fueltracker.core.model.Reminder, state: app.fueltracker.core.calc.ReminderState) {
+                notifier.reminder(r, state)
+                runBlocking { repo.saveReminder(oil().copy(name = "Engine oil", intervalKm = 1200.0)) } // the owner edits it meanwhile
+            }
+        }
+        Checks.runAll(repo, prefs, editing, clock)
+        assertThat(oil().name).isEqualTo("Engine oil")
+        assertThat(oil().intervalKm).isEqualTo(1200.0)
+        assertThat(oil().notifiedSoon).isTrue()
+    }
+
+    @Test
+    fun checksWaitForTheDataWriteLock(): Unit = runBlocking {
+        prefs.setRefuelAlertKm(300.0)
+        val release = kotlinx.coroutines.CompletableDeferred<Unit>()
+        val holder = async(Dispatchers.Default) { app.fueltracker.data.DataWriteLock.withLock { release.await() } }
+        kotlinx.coroutines.delay(100)
+        val checks = async(Dispatchers.Default) { run() }
+        kotlinx.coroutines.delay(300)
+        assertThat(checks.isCompleted).isFalse()
+        assertThat(notifier.refuels).isEmpty()
+        release.complete(Unit)
+        holder.await(); checks.await()
+        assertThat(notifier.refuels).hasSize(1)
+    }
+
+    // --- M4: a stale refuel notification is removed ---
+
+    @Test
+    fun raisingTheAlertDistancePastTheRiddenDistanceRemovesTheNotification(): Unit = runBlocking {
+        prefs.setRefuelAlertKm(300.0)
+        run()
+        assertThat(notifier.refuels).hasSize(1)
+        assertThat(notifier.cancelledRefuels).isEqualTo(0)
+        prefs.setRefuelAlertKm(500.0)
+        run()
+        assertThat(notifier.cancelledRefuels).isGreaterThan(0)
+        assertThat(notifier.refuels).hasSize(1)
+    }
+
+    @Test
+    fun switchingTheAlertOffRemovesTheNotification(): Unit = runBlocking {
+        prefs.setRefuelAlertKm(300.0)
+        run()
+        prefs.setRefuelAlertOn(false)
+        run()
+        assertThat(notifier.cancelledRefuels).isGreaterThan(0)
+    }
 }

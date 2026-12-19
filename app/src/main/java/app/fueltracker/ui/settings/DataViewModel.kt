@@ -12,6 +12,7 @@ import app.fueltracker.FuelTrackerApp
 import app.fueltracker.core.io.Backup
 import app.fueltracker.core.io.BackupData
 import app.fueltracker.core.io.CsvExport
+import app.fueltracker.data.DataWriteLock
 import app.fueltracker.data.Prefs
 import app.fueltracker.data.Repository
 import app.fueltracker.data.activeVehicle
@@ -142,19 +143,22 @@ class DataViewModel(
             return@perform if (e is IllegalArgumentException && e.message == NEWER) NEWER else NOT_A_BACKUP
         }
         withContext(NonCancellable) {
-            try {
-                repo.restoreDatabase(data)
-            } catch (e: Exception) {
-                Log.w(TAG, "Restore failed", e)
-                return@withContext "Restore failed; your data was not changed"
-            }
-            val settingsRestored = try {
-                restoreSettings(data.settings)
-                true
-            } catch (e: Exception) {
-                Log.w(TAG, "Settings restore failed", e)
-                false
-            }
+            // Under the data lock: a daily check or a ride being saved must not interleave with the replacement.
+            val settingsRestored = DataWriteLock.withLock {
+                try {
+                    repo.restoreDatabase(data)
+                } catch (e: Exception) {
+                    Log.w(TAG, "Restore failed", e)
+                    return@withLock null
+                }
+                try {
+                    restoreSettings(data.settings)
+                    true
+                } catch (e: Exception) {
+                    Log.w(TAG, "Settings restore failed", e)
+                    false
+                }
+            } ?: return@withContext "Restore failed; your data was not changed"
             try {
                 // No rides were tracked between the backup and now: end any open period at the backup's time.
                 repo.closeOpenTrackingPeriod(backupTime(data) ?: clock.instant())

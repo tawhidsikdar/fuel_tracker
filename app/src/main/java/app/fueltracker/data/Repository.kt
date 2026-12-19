@@ -1,6 +1,7 @@
 package app.fueltracker.data
 
 import androidx.room.withTransaction
+import app.fueltracker.core.calc.DueState
 import app.fueltracker.core.calc.Repeats
 import app.fueltracker.core.io.BackupData
 import app.fueltracker.core.io.ImportMerge
@@ -73,6 +74,13 @@ class Repository(private val db: AppDatabase, private val prefs: Prefs) {
 
     suspend fun saveReminder(r: Reminder): Long =
         if (r.id == 0L) db.reminders().insert(r.toEntity()) else { db.reminders().update(r.toEntity()); r.id }
+
+    /** Records that the "due soon" or "due" notification for reminder [id] was sent; nothing else changes. */
+    suspend fun markReminderNotified(id: Long, state: DueState) = when (state) {
+        DueState.SOON -> db.reminders().setNotifiedSoon(id)
+        DueState.DUE -> db.reminders().setNotifiedDue(id)
+        DueState.OK -> Unit
+    }
 
     suspend fun saveRide(r: Ride): Long =
         if (r.id == 0L) db.rides().insert(r.toEntity()) else { db.rides().update(r.toEntity()); r.id }

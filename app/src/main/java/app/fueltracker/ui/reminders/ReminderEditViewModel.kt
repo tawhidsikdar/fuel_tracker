@@ -163,10 +163,7 @@ class ReminderEditViewModel(
             return copy(notifiedSoon = false, notifiedDue = false)
         }
         if (copy(name = old.name) == old) return this
-        val estimate = Odometer.estimate(
-            repo.fillUps(vehicleId).first(), repo.costs(vehicleId).first(), repo.rides(vehicleId).first(),
-            repo.trackingPeriods().first(), clock,
-        )
+        val estimate = Odometer.estimateNow(repo, prefs, vehicleId, clock)
         return when (ReminderStatus.of(this, estimate?.km, LocalDate.now(clock), estimate?.avgDailyKm).state) {
             DueState.OK -> copy(notifiedSoon = false, notifiedDue = false)
             DueState.SOON -> copy(notifiedDue = false)
@@ -176,10 +173,7 @@ class ReminderEditViewModel(
 
     /** Last done becomes the current estimated odometer (rounded) and today; alerts and snooze clear. */
     suspend fun markDoneNow() = write { r ->
-        val estimate = Odometer.estimate(
-            repo.fillUps(vehicleId).first(), repo.costs(vehicleId).first(), repo.rides(vehicleId).first(),
-            repo.trackingPeriods().first(), clock,
-        )
+        val estimate = Odometer.estimateNow(repo, prefs, vehicleId, clock)
         r.copy(
             lastDoneOdometerKm = estimate?.km?.roundToLong()?.toDouble() ?: r.lastDoneOdometerKm,
             lastDoneDate = LocalDate.now(clock),
@@ -220,7 +214,7 @@ class ReminderEditViewModel(
         fun factory(vehicleId: Long, editId: Long?) = viewModelFactory {
             initializer {
                 val c = (this[APPLICATION_KEY] as FuelTrackerApp).container
-                ReminderEditViewModel(c.repository, c.prefs, Clock.systemDefaultZone(), vehicleId, editId)
+                ReminderEditViewModel(c.repository, c.prefs, c.clock, vehicleId, editId)
             }
         }
     }

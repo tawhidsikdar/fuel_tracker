@@ -54,7 +54,10 @@ class RemindersViewModel(
     private val clock: Clock,
 ) : ViewModel() {
 
-    private val vehicle = combine(prefs.data, repo.vehicles()) { p, vehicles -> activeVehicle(vehicles, p.selectedVehicleId) }
+    /** The vehicle shown, and whether it is the tracked one (only then do tracking periods apply). */
+    private val vehicle = combine(prefs.data, repo.vehicles()) { p, vehicles ->
+        activeVehicle(vehicles, p.selectedVehicleId)?.let { it to Odometer.isTracked(it.id, vehicles, p) }
+    }
         .distinctUntilChanged()
 
     private class Records(
@@ -65,10 +68,10 @@ class RemindersViewModel(
     /** Null until the first load, so the empty state never flashes. */
     @OptIn(ExperimentalCoroutinesApi::class)
     val ui: StateFlow<RemindersUi?> = vehicle
-        .flatMapLatest { v ->
-            if (v == null) prefs.data.map { RemindersUi(emptyList(), it.distanceUnit) }
-            else combine(
-                repo.fillUps(v.id), repo.costs(v.id), repo.reminders(v.id), repo.rides(v.id), repo.trackingPeriods(),
+        .flatMapLatest { shown ->
+            val (v, tracked) = shown ?: return@flatMapLatest prefs.data.map { RemindersUi(emptyList(), it.distanceUnit) }
+            combine(
+                repo.fillUps(v.id), repo.costs(v.id), repo.reminders(v.id), repo.rides(v.id), Odometer.periodsFlow(repo, tracked),
             ) { f, c, rem, rides, periods -> Records(f, c, rem, rides, periods) }
                 .combine(prefs.data) { r, p -> build(r, p.distanceUnit) }
         }
@@ -120,7 +123,7 @@ class RemindersViewModel(
         val Factory = viewModelFactory {
             initializer {
                 val c = (this[APPLICATION_KEY] as FuelTrackerApp).container
-                RemindersViewModel(c.repository, c.prefs, Clock.systemDefaultZone())
+                RemindersViewModel(c.repository, c.prefs, c.clock)
             }
         }
     }
