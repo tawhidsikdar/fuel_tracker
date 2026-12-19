@@ -89,6 +89,7 @@ fun FillUpForm(vm: FillUpViewModel, onDone: () -> Unit) {
             enabled = enabled,
             onSave = { save(false) },
             onDelete = if (s.isEdit) ({ scope.launchUi { vm.delete(); finish() } }) else null,
+            deleteQuestion = "Delete this fill-up?",
         )
     }
 

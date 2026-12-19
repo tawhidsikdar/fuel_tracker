@@ -121,12 +121,29 @@ internal fun TimeField(time: LocalTime, enabled: Boolean, onChange: (LocalTime) 
 
 private val HOUR_MINUTE: DateTimeFormatter = DateTimeFormatter.ofPattern("HH:mm")
 
+/** Save, and Delete when [onDelete] is given. With [deleteQuestion], Delete asks it first (Delete / Cancel). */
 @Composable
-internal fun FormButtons(enabled: Boolean, onSave: () -> Unit, onDelete: (() -> Unit)?) {
+internal fun FormButtons(enabled: Boolean, onSave: () -> Unit, onDelete: (() -> Unit)?, deleteQuestion: String? = null) {
+    var asking by remember { mutableStateOf(false) }
     Button(onClick = onSave, enabled = enabled, modifier = Modifier.fillMaxWidth().then(FormTarget)) { Text("Save") }
     if (onDelete != null) {
-        TextButton(onClick = onDelete, enabled = enabled, modifier = Modifier.fillMaxWidth().then(FormTarget)) {
+        TextButton(
+            onClick = { if (deleteQuestion == null) onDelete() else asking = true },
+            enabled = enabled, modifier = Modifier.fillMaxWidth().then(FormTarget),
+        ) {
             Text("Delete", color = MaterialTheme.colorScheme.error)
+        }
+        if (asking && deleteQuestion != null) {
+            AlertDialog(
+                onDismissRequest = { asking = false },
+                text = { Text(deleteQuestion) },
+                confirmButton = {
+                    TextButton(onClick = { asking = false; onDelete() }, enabled = enabled, modifier = FormTarget.testTag("confirm-delete")) {
+                        Text("Delete", color = MaterialTheme.colorScheme.error)
+                    }
+                },
+                dismissButton = { TextButton(onClick = { asking = false }, modifier = FormTarget) { Text("Cancel") } },
+            )
         }
     }
 }
