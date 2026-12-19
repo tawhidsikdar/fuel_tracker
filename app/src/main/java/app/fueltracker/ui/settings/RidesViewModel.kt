@@ -21,6 +21,8 @@ import kotlinx.coroutines.flow.flatMapLatest
 import kotlinx.coroutines.flow.flowOf
 import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.flow.stateIn
+import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.Job
 import kotlinx.coroutines.launch
 import java.time.Clock
 import java.time.Duration
@@ -31,6 +33,8 @@ class RidesViewModel(
     private val prefs: Prefs,
     private val notifier: Notifier,
     private val clock: Clock,
+    /** Outlives the screen (the app scope): a switch the owner made must finish even if they leave at once. */
+    private val work: CoroutineScope,
 ) : ViewModel() {
     private val vehicleId = combine(prefs.data, repo.vehicles()) { p, vehicles ->
         trackedVehicle(vehicles, p.trackedVehicleId, p.selectedVehicleId)?.id
@@ -48,7 +52,7 @@ class RidesViewModel(
         }
         .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5_000), null)
 
-    fun setCounted(rideId: Long, counted: Boolean) { viewModelScope.launch { setCountedNow(rideId, counted) } }
+    fun setCounted(rideId: Long, counted: Boolean): Job = work.launch { setCountedNow(rideId, counted) }
 
     /** The same withdraw logic as the notification's "Not on bike" action. */
     suspend fun setCountedNow(rideId: Long, counted: Boolean) =
@@ -57,8 +61,9 @@ class RidesViewModel(
     companion object {
         val Factory = viewModelFactory {
             initializer {
-                val c = (this[APPLICATION_KEY] as FuelTrackerApp).container
-                RidesViewModel(c.repository, c.prefs, c.notifier, c.clock)
+                val app = this[APPLICATION_KEY] as FuelTrackerApp
+                val c = app.container
+                RidesViewModel(c.repository, c.prefs, c.notifier, c.clock, app.appScope)
             }
         }
     }

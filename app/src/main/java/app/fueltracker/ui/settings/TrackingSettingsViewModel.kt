@@ -17,6 +17,9 @@ import kotlinx.coroutines.flow.SharingStarted
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.combine
 import kotlinx.coroutines.flow.stateIn
+import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.Deferred
+import kotlinx.coroutines.async
 import kotlinx.coroutines.launch
 
 data class TrackingSettingsUi(
@@ -31,6 +34,8 @@ class TrackingSettingsViewModel(
     repo: Repository,
     private val prefs: Prefs,
     private val controller: TrackingController,
+    /** Outlives the screen (the app scope), like the receivers: switching tracking must not stop half way. */
+    private val work: CoroutineScope,
 ) : ViewModel() {
     /** Null until the first load. */
     val ui: StateFlow<TrackingSettingsUi?> = combine(prefs.data, repo.vehicles(), RideTrackingService.active) { p, vehicles, riding ->
@@ -42,8 +47,8 @@ class TrackingSettingsViewModel(
         )
     }.stateIn(viewModelScope, SharingStarted.WhileSubscribed(5_000), null)
 
-    /** False when switching on is refused for missing permissions. */
-    suspend fun setEnabled(on: Boolean): Boolean = controller.setEnabled(on)
+    /** Completes with false when switching on is refused for missing permissions. Runs in the app scope. */
+    fun setEnabled(on: Boolean): Deferred<Boolean> = work.async { controller.setEnabled(on) }
 
     /** On return to the screen: a permission granted or revoked in the system settings takes effect. */
     fun refresh() { viewModelScope.launch { controller.reconcile() } }
@@ -57,8 +62,9 @@ class TrackingSettingsViewModel(
     companion object {
         val Factory = viewModelFactory {
             initializer {
-                val c = (this[APPLICATION_KEY] as FuelTrackerApp).container
-                TrackingSettingsViewModel(c.repository, c.prefs, c.tracking)
+                val app = this[APPLICATION_KEY] as FuelTrackerApp
+                val c = app.container
+                TrackingSettingsViewModel(c.repository, c.prefs, c.tracking, app.appScope)
             }
         }
     }

@@ -55,7 +55,7 @@ fun TrackingSettingsScreen(vm: TrackingSettingsViewModel, onOpenRides: () -> Uni
     }
 
     val request = rememberTrackingPermissionRequest {
-        scope.launchUi { refused = !vm.setEnabled(true) }
+        scope.launchUi { refused = !vm.setEnabled(true).await() }
     }
 
     Column(
@@ -71,7 +71,7 @@ fun TrackingSettingsScreen(vm: TrackingSettingsViewModel, onOpenRides: () -> Uni
                 onValueChange = { on ->
                     scope.launchUi {
                         refused = false
-                        if (on && !vm.setEnabled(true)) request() else if (!on) vm.setEnabled(false)
+                        if (on && !vm.setEnabled(true).await()) request() else if (!on) vm.setEnabled(false).await()
                     }
                 },
             ),

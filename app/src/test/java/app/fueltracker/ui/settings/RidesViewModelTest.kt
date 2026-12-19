@@ -14,6 +14,7 @@ import com.google.common.truth.Truth.assertThat
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.flow.filterNotNull
 import kotlinx.coroutines.flow.first
+import kotlinx.coroutines.cancel
 import kotlinx.coroutines.runBlocking
 import kotlinx.coroutines.test.UnconfinedTestDispatcher
 import kotlinx.coroutines.test.resetMain
@@ -51,12 +52,14 @@ class RidesViewModelTest {
         prefs.setTrackedVehicleId(bike)
     }
 
-    @After fun tearDown() { vms.clear(); db.close(); Dispatchers.resetMain() }
+    @After fun tearDown() { vms.clear(); work.cancel(); db.close(); Dispatchers.resetMain() }
 
     private fun ride(vehicle: Long, start: String, km: Double, auto: Boolean = true) =
         Ride(0, vehicle, Instant.parse(start), Instant.parse(start).plusSeconds(1800), km, auto, true)
 
-    private fun vm() = vms.own(RidesViewModel(repo, prefs, notifier, HomeFixture.clock))
+    private val work = kotlinx.coroutines.CoroutineScope(kotlinx.coroutines.SupervisorJob() + Dispatchers.IO)
+
+    private fun vm() = vms.own(RidesViewModel(repo, prefs, notifier, HomeFixture.clock, work))
 
     @Test
     fun listsTheTrackedVehiclesRidesOfTheLast30DaysNewestFirst(): Unit = runBlocking {
@@ -77,5 +80,15 @@ class RidesViewModelTest {
         assertThat(repo.ride(id)?.counted).isFalse()
         assertThat(prefs.data.first().refuelAlertSentForFillUpId).isNull()
         assertThat(notifier.cancelledRefuels).isEqualTo(1)
+    }
+
+    @Test
+    fun aSwitchFinishesEvenWhenTheScreenIsLeftAtOnce(): Unit = runBlocking {
+        val id = repo.saveRide(ride(bike, "2026-12-10T08:00:00Z", 12.0))
+        val vm = vm()
+        val job = vm.setCounted(id, false)
+        vms.clear() // the screen goes away: the view model is cleared
+        job.join()
+        assertThat(repo.ride(id)!!.counted).isFalse()
     }
 }
