@@ -1,5 +1,6 @@
 package app.fueltracker.ui.settings
 
+import app.fueltracker.ui.common.launchUi
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
@@ -43,7 +44,6 @@ import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.unit.dp
 import app.fueltracker.core.model.Vehicle
 import app.fueltracker.core.model.VehicleType
-import kotlinx.coroutines.launch
 
 private val Target = Modifier.defaultMinSize(minHeight = 48.dp)
 
@@ -68,9 +68,9 @@ fun VehiclesScreen(vm: VehiclesViewModel) {
         list.forEach { v ->
             VehicleRow(
                 v,
-                onEdit = { scope.launch { vm.edit(v.id) } },
+                onEdit = { scope.launchUi { vm.edit(v.id) } },
                 onArchive = {
-                    scope.launch {
+                    scope.launchUi {
                         notice = if (v.archived) { vm.unarchive(v.id); null }
                         else if (!vm.archive(v.id)) "Your last active vehicle can't be archived" else null
                     }
@@ -78,7 +78,7 @@ fun VehiclesScreen(vm: VehiclesViewModel) {
             )
         }
         notice?.let { Text(it, color = MaterialTheme.colorScheme.error) }
-        Button(onClick = { scope.launch { vm.edit(null) } }, modifier = Target.fillMaxWidth()) { Text("Add vehicle") }
+        Button(onClick = { scope.launchUi { vm.edit(null) } }, modifier = Target.fillMaxWidth()) { Text("Add vehicle") }
     }
 
     form?.let { f -> VehicleDialog(vm, f) }
@@ -168,7 +168,7 @@ private fun VehicleDialog(vm: VehiclesViewModel, f: VehicleForm) {
         confirmButton = {
             TextButton(
                 onClick = {
-                    scope.launch {
+                    scope.launchUi {
                         when (val r = vm.save()) {
                             is VehicleSaveResult.Invalid -> invalid = r.field
                             else -> Unit

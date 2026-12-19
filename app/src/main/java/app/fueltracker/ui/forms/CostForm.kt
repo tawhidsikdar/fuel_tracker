@@ -1,5 +1,6 @@
 package app.fueltracker.ui.forms
 
+import app.fueltracker.ui.common.launchUi
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.fillMaxSize
@@ -26,7 +27,6 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.unit.dp
 import app.fueltracker.core.model.ReminderKind
-import kotlinx.coroutines.launch
 
 @Composable
 fun CostForm(vm: CostViewModel, onDone: () -> Unit) {
@@ -83,7 +83,7 @@ fun CostForm(vm: CostViewModel, onDone: () -> Unit) {
         FormButtons(
             enabled = enabled,
             onSave = {
-                scope.launch {
+                scope.launchUi {
                     when (val r = vm.save()) {
                         is CostSaveResult.Saved -> if (r.markReminderDone != null) markDone = r.markReminderDone else finish()
                         is CostSaveResult.Invalid -> invalid = r.field
@@ -91,7 +91,7 @@ fun CostForm(vm: CostViewModel, onDone: () -> Unit) {
                     }
                 }
             },
-            onDelete = if (s.isEdit) ({ scope.launch { vm.delete(); finish() } }) else null,
+            onDelete = if (s.isEdit) ({ scope.launchUi { vm.delete(); finish() } }) else null,
         )
     }
 
@@ -101,7 +101,7 @@ fun CostForm(vm: CostViewModel, onDone: () -> Unit) {
             onDismissRequest = { markDone = null; finish() },
             text = { Text("Mark $name as done?") },
             confirmButton = {
-                TextButton(onClick = { scope.launch { vm.markReminderDone(kind); markDone = null; finish() } }, enabled = !s.saving, modifier = FormTarget) { Text("Mark done") }
+                TextButton(onClick = { scope.launchUi { vm.markReminderDone(kind); markDone = null; finish() } }, enabled = !s.saving, modifier = FormTarget) { Text("Mark done") }
             },
             dismissButton = { TextButton(onClick = { markDone = null; finish() }, modifier = FormTarget) { Text("Not now") } },
         )

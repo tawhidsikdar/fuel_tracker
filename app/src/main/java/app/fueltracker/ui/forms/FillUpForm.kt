@@ -1,5 +1,6 @@
 package app.fueltracker.ui.forms
 
+import app.fueltracker.ui.common.launchUi
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
@@ -23,7 +24,6 @@ import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.unit.dp
-import kotlinx.coroutines.launch
 
 @Composable
 fun FillUpForm(vm: FillUpViewModel, onDone: () -> Unit) {
@@ -38,7 +38,7 @@ fun FillUpForm(vm: FillUpViewModel, onDone: () -> Unit) {
     LaunchedEffect(s.notFound) { if (s.notFound) finish() } // the record being edited no longer exists
     val enabled = s.loaded && !s.saving
 
-    fun save(confirmed: Boolean) = scope.launch {
+    fun save(confirmed: Boolean) = scope.launchUi {
         when (val r = vm.save(confirmed)) {
             FillUpSaveResult.Saved -> finish()
             is FillUpSaveResult.NeedsConfirm -> confirm = r.message
@@ -87,7 +87,7 @@ fun FillUpForm(vm: FillUpViewModel, onDone: () -> Unit) {
         FormButtons(
             enabled = enabled,
             onSave = { save(false) },
-            onDelete = if (s.isEdit) ({ scope.launch { vm.delete(); finish() } }) else null,
+            onDelete = if (s.isEdit) ({ scope.launchUi { vm.delete(); finish() } }) else null,
         )
     }
 

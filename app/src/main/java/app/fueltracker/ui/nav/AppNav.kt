@@ -10,6 +10,8 @@ import androidx.compose.material3.Scaffold
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.withContext
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
@@ -138,8 +140,10 @@ fun AppNav(nav: NavHostController = rememberNavController()) {
                 val imported by entry.savedStateHandle.getStateFlow<Long?>(IMPORTED_VEHICLE, null).collectAsState()
                 LaunchedEffect(imported) {
                     val id = imported ?: return@LaunchedEffect
-                    vm.continueAfterImport(id)
-                    entry.savedStateHandle[IMPORTED_VEHICLE] = null
+                    withContext(Dispatchers.Main.immediate) {
+                        vm.continueAfterImport(id)
+                        entry.savedStateHandle[IMPORTED_VEHICLE] = null
+                    }
                 }
                 OnboardingScreen(vm, onImport = { nav.navigate(Routes.IMPORT) })
             }
@@ -206,7 +210,8 @@ fun AppNav(nav: NavHostController = rememberNavController()) {
             }
             composable(Routes.FILLUP, arguments = listOf(navArgument("id") { type = NavType.LongType })) { entry ->
                 val id = entry.arguments?.getLong("id") ?: NEW_ENTRY
-                val vehicleId = loaded.selectedVehicleId
+                // The vehicle every screen shows: the selected one if active, else the first active.
+                val vehicleId = activeVehicle(vehicles, loaded.selectedVehicleId)?.id
                 if (vehicleId == null) Placeholder("Fill-up") else {
                     val vm: FillUpViewModel = viewModel(
                         key = "fillup-$vehicleId-$id",
@@ -217,7 +222,7 @@ fun AppNav(nav: NavHostController = rememberNavController()) {
             }
             composable(Routes.COST, arguments = listOf(navArgument("id") { type = NavType.LongType })) { entry ->
                 val id = entry.arguments?.getLong("id") ?: NEW_ENTRY
-                val vehicleId = loaded.selectedVehicleId
+                val vehicleId = activeVehicle(vehicles, loaded.selectedVehicleId)?.id
                 if (vehicleId == null) Placeholder("Cost") else {
                     val vm: CostViewModel = viewModel(
                         key = "cost-$vehicleId-$id",

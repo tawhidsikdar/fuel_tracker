@@ -1,5 +1,6 @@
 package app.fueltracker.ui.onboarding
 
+import app.fueltracker.ui.common.launchUi
 import android.Manifest
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
@@ -33,7 +34,6 @@ import androidx.compose.ui.unit.dp
 import app.fueltracker.core.model.VehicleType
 import app.fueltracker.ui.common.TrackingPermissions
 import app.fueltracker.ui.common.rememberTrackingPermissionRequest
-import kotlinx.coroutines.launch
 
 private val TouchTarget = Modifier.fillMaxWidth().defaultMinSize(minHeight = 48.dp)
 
@@ -80,7 +80,7 @@ fun OnboardingScreen(vm: OnboardingViewModel, onImport: () -> Unit) {
                 Button(
                     enabled = s.vehicleValid,
                     onClick = {
-                        scope.launch { vm.saveVehicle(); vm.go(OnboardingStep.INTERVALS) }
+                        scope.launchUi { vm.saveVehicle(); vm.go(OnboardingStep.INTERVALS) }
                     },
                     modifier = TouchTarget,
                 ) { Text("Next") }
@@ -95,7 +95,7 @@ fun OnboardingScreen(vm: OnboardingViewModel, onImport: () -> Unit) {
                 NumberField("Every (km)", s.serviceKm) { v -> vm.update { it.copy(serviceKm = v) } }
                 NumberField("Every (months)", s.serviceMonths) { v -> vm.update { it.copy(serviceMonths = v) } }
                 Button(
-                    onClick = { scope.launch { vm.saveIntervals(); vm.go(OnboardingStep.TRACKING) } },
+                    onClick = { scope.launchUi { vm.saveIntervals(); vm.go(OnboardingStep.TRACKING) } },
                     modifier = TouchTarget,
                 ) { Text("Next") }
             }
@@ -128,7 +128,7 @@ private fun TrackingStep(vm: OnboardingViewModel) {
         val fine = TrackingPermissions.granted(context, Manifest.permission.ACCESS_FINE_LOCATION)
         val bg = fine && TrackingPermissions.granted(context, Manifest.permission.ACCESS_BACKGROUND_LOCATION)
         val act = TrackingPermissions.granted(context, Manifest.permission.ACTIVITY_RECOGNITION)
-        scope.launch { vm.finish(fine, bg, act) }
+        scope.launchUi { vm.finish(fine, bg, act) }
     }
 
     val request = rememberTrackingPermissionRequest { refusedAny -> if (refusedAny) refused = true else finish() }

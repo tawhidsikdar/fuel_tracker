@@ -1,5 +1,6 @@
 package app.fueltracker.ui.reminders
 
+import app.fueltracker.ui.common.launchUi
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.fillMaxSize
@@ -27,7 +28,6 @@ import app.fueltracker.ui.forms.DateField
 import app.fueltracker.ui.forms.FormButtons
 import app.fueltracker.ui.forms.FormTarget
 import app.fueltracker.ui.forms.NumberField
-import kotlinx.coroutines.launch
 import java.time.LocalDate
 
 @Composable
@@ -89,18 +89,18 @@ fun ReminderEditScreen(vm: ReminderEditViewModel, onDone: () -> Unit) {
         )
         if (s.isEdit) {
             OutlinedButton(
-                onClick = { scope.launch { vm.markDoneNow(); finish() } }, enabled = enabled,
+                onClick = { scope.launchUi { vm.markDoneNow(); finish() } }, enabled = enabled,
                 modifier = Modifier.fillMaxWidth().then(FormTarget),
             ) { Text("Mark done now") }
             OutlinedButton(
-                onClick = { scope.launch { vm.snooze(); finish() } }, enabled = enabled,
+                onClick = { scope.launchUi { vm.snooze(); finish() } }, enabled = enabled,
                 modifier = Modifier.fillMaxWidth().then(FormTarget),
             ) { Text("Snooze 7 days") }
         }
         FormButtons(
             enabled = enabled,
             onSave = {
-                scope.launch {
+                scope.launchUi {
                     when (val r = vm.save()) {
                         ReminderSaveResult.Saved -> finish()
                         is ReminderSaveResult.Invalid -> invalid = r.field
@@ -108,7 +108,7 @@ fun ReminderEditScreen(vm: ReminderEditViewModel, onDone: () -> Unit) {
                     }
                 }
             },
-            onDelete = if (s.canDelete) ({ scope.launch { vm.delete(); finish() } }) else null,
+            onDelete = if (s.canDelete) ({ scope.launchUi { vm.delete(); finish() } }) else null,
         )
     }
 }

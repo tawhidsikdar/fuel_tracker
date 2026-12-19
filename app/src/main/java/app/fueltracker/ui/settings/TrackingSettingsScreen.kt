@@ -1,5 +1,6 @@
 package app.fueltracker.ui.settings
 
+import app.fueltracker.ui.common.launchUi
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.FlowRow
@@ -35,7 +36,6 @@ import androidx.compose.ui.unit.dp
 import androidx.lifecycle.compose.LifecycleResumeEffect
 import app.fueltracker.ui.common.TrackingPermissions
 import app.fueltracker.ui.common.rememberTrackingPermissionRequest
-import kotlinx.coroutines.launch
 
 private val TouchTarget = Modifier.defaultMinSize(minHeight = 48.dp)
 
@@ -55,7 +55,7 @@ fun TrackingSettingsScreen(vm: TrackingSettingsViewModel, onOpenRides: () -> Uni
     }
 
     val request = rememberTrackingPermissionRequest {
-        scope.launch { refused = !vm.setEnabled(true) }
+        scope.launchUi { refused = !vm.setEnabled(true) }
     }
 
     Column(
@@ -69,7 +69,7 @@ fun TrackingSettingsScreen(vm: TrackingSettingsViewModel, onOpenRides: () -> Uni
             Modifier.fillMaxWidth().then(TouchTarget).toggleable(
                 value = s.enabled, role = Role.Switch,
                 onValueChange = { on ->
-                    scope.launch {
+                    scope.launchUi {
                         refused = false
                         if (on && !vm.setEnabled(true)) request() else if (!on) vm.setEnabled(false)
                     }

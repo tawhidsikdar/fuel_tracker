@@ -1,5 +1,6 @@
 package app.fueltracker.ui.log
 
+import app.fueltracker.ui.common.launchUi
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
@@ -47,7 +48,6 @@ import app.fueltracker.data.Repository
 import app.fueltracker.ui.common.Format
 import app.fueltracker.ui.common.VehicleSwitcher
 import app.fueltracker.ui.theme.LocalFuelColors
-import kotlinx.coroutines.launch
 import java.time.format.DateTimeFormatter
 import java.util.Locale
 
@@ -102,7 +102,7 @@ fun LogContent(
     val scope = rememberCoroutineScope()
     fun deleted(row: LogRow) {
         onDelete(row)
-        scope.launch {
+        scope.launchUi {
             snackbar.currentSnackbarData?.dismiss()
             val r = snackbar.showSnackbar("Deleted", actionLabel = "Undo", duration = SnackbarDuration.Long)
             if (r == SnackbarResult.ActionPerformed) onUndo()

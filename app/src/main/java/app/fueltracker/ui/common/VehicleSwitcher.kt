@@ -1,5 +1,6 @@
 package app.fueltracker.ui.common
 
+import app.fueltracker.ui.common.launchUi
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.defaultMinSize
@@ -25,7 +26,6 @@ import androidx.compose.ui.unit.dp
 import app.fueltracker.core.model.Vehicle
 import app.fueltracker.data.Prefs
 import app.fueltracker.data.Repository
-import kotlinx.coroutines.launch
 
 private val Chevron: ImageVector = ImageVector.Builder("Chevron", 24.dp, 24.dp, 24f, 24f).path(
     fill = SolidColor(androidx.compose.ui.graphics.Color.Black),
@@ -55,7 +55,7 @@ fun VehicleSwitcher(repository: Repository, prefs: Prefs, modifier: Modifier = M
                     text = { Text(v.name) },
                     onClick = {
                         open = false
-                        scope.launch { prefs.setSelectedVehicleId(v.id) }
+                        scope.launchUi { prefs.setSelectedVehicleId(v.id) }
                     },
                 )
             }

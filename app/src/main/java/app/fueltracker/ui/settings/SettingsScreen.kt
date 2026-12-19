@@ -1,5 +1,6 @@
 package app.fueltracker.ui.settings
 
+import app.fueltracker.ui.common.launchUi
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.clickable
@@ -103,7 +104,7 @@ private fun <T> ChoiceRow(label: String, options: List<Pair<T, String>>, selecte
         options.forEach { (value, text) ->
             FilterChip(
                 selected = value == selected,
-                onClick = { scope.launch { onSelect(value) } },
+                onClick = { scope.launchUi { onSelect(value) } },
                 label = { Text(text) },
                 modifier = Target,
             )
@@ -132,7 +133,7 @@ private fun CurrencySection(vm: SettingsViewModel, p: PrefsData) {
             modifier = Modifier.weight(1f).then(Target),
         )
         TextButton(
-            onClick = { scope.launch { vm.setCurrency(text); text = text.trim() } },
+            onClick = { scope.launchUi { vm.setCurrency(text); text = text.trim() } },
             enabled = text.trim() != p.currency,
             modifier = Target.padding(start = 8.dp),
         ) { Text("Save") }
@@ -165,7 +166,7 @@ private fun NumberSetting(initial: String, label: String, error: String, enabled
             modifier = Modifier.weight(1f).then(Target),
         )
         TextButton(
-            onClick = { scope.launch { invalid = !save(text) } },
+            onClick = { scope.launchUi { invalid = !save(text) } },
             enabled = enabled && text != initial,
             modifier = Target.padding(start = 8.dp),
         ) { Text("Save") }
@@ -177,12 +178,12 @@ private fun RefuelAlertSection(vm: SettingsViewModel, p: PrefsData) {
     val scope = rememberCoroutineScope()
     val unit = Format.distanceLabel(p.distanceUnit)
     SectionTitle("Refuel alert")
-    SwitchRow("Every so many $unit since a fill-up", p.refuelAlertOn) { scope.launch { vm.setRefuelAlertOn(it) } }
+    SwitchRow("Every so many $unit since a fill-up", p.refuelAlertOn) { scope.launchUi { vm.setRefuelAlertOn(it) } }
     NumberSetting(
         Units.distanceField(p.refuelAlertKm, p.distanceUnit), "Distance ($unit)", "Enter a number above 0",
         p.refuelAlertOn, vm::setRefuelAlertDistance,
     )
-    SwitchRow("When estimated fuel left drops below a level", p.fuelLowOn) { scope.launch { vm.setFuelLowOn(it) } }
+    SwitchRow("When estimated fuel left drops below a level", p.fuelLowOn) { scope.launchUi { vm.setFuelLowOn(it) } }
     NumberSetting(
         Units.field(p.fuelLowFraction * 100, converted = true), "Fuel left (%)", "Enter a number between 0 and 100",
         p.fuelLowOn, vm::setFuelLowPercent,
