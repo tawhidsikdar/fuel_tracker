@@ -41,6 +41,16 @@ fun CostForm(vm: CostViewModel, onDone: () -> Unit) {
     LaunchedEffect(vm) { vm.load() }
     LaunchedEffect(s.notFound) { if (s.notFound) finish() } // the record being edited no longer exists
     val enabled = s.loaded && !s.saving
+    var confirm by remember { mutableStateOf<String?>(null) }
+
+    fun save(confirmed: Boolean) = scope.launchUi {
+        when (val r = vm.save(confirmed)) {
+            is CostSaveResult.Saved -> if (r.markReminderDone != null) markDone = r.markReminderDone else finish()
+            is CostSaveResult.NeedsConfirm -> confirm = r.message
+            is CostSaveResult.Invalid -> invalid = r.field
+            CostSaveResult.Ignored -> Unit
+        }
+    }
 
     Column(
         Modifier.fillMaxSize().verticalScroll(rememberScrollState()).padding(24.dp),
@@ -82,16 +92,17 @@ fun CostForm(vm: CostViewModel, onDone: () -> Unit) {
         )
         FormButtons(
             enabled = enabled,
-            onSave = {
-                scope.launchUi {
-                    when (val r = vm.save()) {
-                        is CostSaveResult.Saved -> if (r.markReminderDone != null) markDone = r.markReminderDone else finish()
-                        is CostSaveResult.Invalid -> invalid = r.field
-                        CostSaveResult.Ignored -> Unit
-                    }
-                }
-            },
+            onSave = { save(false) },
             onDelete = if (s.isEdit) ({ scope.launchUi { vm.delete(); finish() } }) else null,
+        )
+    }
+
+    confirm?.let { message ->
+        AlertDialog(
+            onDismissRequest = { confirm = null },
+            text = { Text(message) },
+            confirmButton = { TextButton(onClick = { confirm = null; save(true) }, enabled = enabled, modifier = FormTarget) { Text("Save anyway") } },
+            dismissButton = { TextButton(onClick = { confirm = null }, modifier = FormTarget) { Text("Cancel") } },
         )
     }
 

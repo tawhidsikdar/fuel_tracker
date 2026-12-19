@@ -27,6 +27,8 @@ sealed interface CostSaveResult {
     /** [markReminderDone] is set when the category is linked to a reminder: the UI then asks to mark it done. */
     data class Saved(val markReminderDone: ReminderKind?) : CostSaveResult
     data class Invalid(val field: CostField) : CostSaveResult
+    /** The odometer is below the vehicle's highest reading; save again with confirmed = true to keep it. */
+    data class NeedsConfirm(val message: String) : CostSaveResult
     data object Ignored : CostSaveResult
 }
 
@@ -109,18 +111,18 @@ class CostViewModel(
     fun onNote(v: String) = _state.update { it.copy(note = v) }
 
     /** Ignored while loading, while another save or delete runs, and once the record is saved or deleted. */
-    suspend fun save(): CostSaveResult {
+    suspend fun save(confirmed: Boolean = false): CostSaveResult {
         val s = _state.value
         if (!s.loaded || s.notFound || s.saving || finished) return CostSaveResult.Ignored
         _state.update { it.copy(saving = true) }
         try {
-            return doSave(s)
+            return doSave(s, confirmed)
         } finally {
             _state.update { it.copy(saving = false) }
         }
     }
 
-    private suspend fun doSave(s: CostFormState): CostSaveResult {
+    private suspend fun doSave(s: CostFormState, confirmed: Boolean): CostSaveResult {
         val amount = s.amount.toNumber()?.takeIf { it > 0 } ?: return CostSaveResult.Invalid(CostField.AMOUNT)
         val category = s.categories.firstOrNull { it.id == s.categoryId } ?: return CostSaveResult.Invalid(CostField.CATEGORY)
         val typed = if (s.odometer.isBlank()) null else s.odometer.toOdometer() ?: return CostSaveResult.Invalid(CostField.ODOMETER)
@@ -128,6 +130,18 @@ class CostViewModel(
         val odometer = if (old != null && s.odometer == loadedOdometer) old.odometerKm else typed?.let { Units.toKm(it, distanceUnit) }
         val repeat = if (s.repeatMonths.isBlank()) null else s.repeatMonths.trim().toIntOrNull()?.takeIf { it > 0 }
             ?: return CostSaveResult.Invalid(CostField.REPEAT)
+        // Like the fill-up form: a typed odometer below the highest one logged is probably a typo. The same value
+        // is fine (a cost logged with a fill-up), and an edit that leaves the odometer alone is not asked again.
+        if (!confirmed && odometer != null && !(old != null && s.odometer == loadedOdometer)) {
+            val highest = (
+                repo.fillUps(vehicleId).first().map { it.odometerKm } +
+                    repo.costs(vehicleId).first().filter { it.id != old?.id }.mapNotNull { it.odometerKm }
+                ).maxOrNull()
+            if (highest != null && odometer < highest) {
+                val shown = "${Format.distance(highest, distanceUnit)} ${Format.distanceLabel(distanceUnit)}"
+                return CostSaveResult.NeedsConfirm("Odometer is lower than your last entry ($shown). Save anyway?")
+            }
+        }
         val cost = Cost(
             id = editing?.id ?: 0L,
             vehicleId = vehicleId,

@@ -199,4 +199,37 @@ class CostViewModelTest {
         assertThat(saved.date).isEqualTo(LocalDate.of(2025, 6, 5))
         assertThat(saved.repeatGeneratedThrough).isEqualTo(LocalDate.of(2026, 11, 5))
     }
+
+    // --- M5: odometer plausibility ---
+
+    @Test
+    fun odometerLowerThanTheLastEntryNeedsConfirm(): Unit = runBlocking {
+        repo.saveFillUp(FillUp(0, vehicleId, LocalDateTime.of(2026, 1, 1, 10, 0), 17880.0, 5.0, 100.0, 500.0, true, false, null, null))
+        val vm = newVm()
+        vm.onCategory(categoryId("Parking")); vm.onAmount("50"); vm.onOdometer("17000")
+        assertThat(vm.save()).isEqualTo(CostSaveResult.NeedsConfirm("Odometer is lower than your last entry (17,880 km). Save anyway?"))
+        assertThat(repo.costs(vehicleId).first()).isEmpty()
+        assertThat(vm.save(confirmed = true)).isEqualTo(CostSaveResult.Saved(null))
+        assertThat(repo.costs(vehicleId).first().single().odometerKm).isEqualTo(17000.0)
+    }
+
+    @Test
+    fun odometerEqualToOrAboveTheLastEntryOrBlankSavesDirectly(): Unit = runBlocking {
+        repo.saveFillUp(FillUp(0, vehicleId, LocalDateTime.of(2026, 1, 1, 10, 0), 17880.0, 5.0, 100.0, 500.0, true, false, null, null))
+        val vm = newVm()
+        vm.onCategory(categoryId("Parking")); vm.onAmount("50"); vm.onOdometer("17880") // e.g. an oil change logged with the fill-up
+        assertThat(vm.save()).isEqualTo(CostSaveResult.Saved(null))
+        val blank = newVm()
+        blank.onCategory(categoryId("Parking")); blank.onAmount("5")
+        assertThat(blank.save()).isEqualTo(CostSaveResult.Saved(null))
+    }
+
+    @Test
+    fun anEditThatLeavesTheOdometerAloneIsNotAsked(): Unit = runBlocking {
+        val id = repo.saveCost(app.fueltracker.core.model.Cost(0, vehicleId, LocalDate.of(2025, 1, 1), categoryId("Parking"), null, 5.0, 15000.0, null, null, null))
+        repo.saveFillUp(FillUp(0, vehicleId, LocalDateTime.of(2026, 1, 1, 10, 0), 17880.0, 5.0, 100.0, 500.0, true, false, null, null))
+        val vm = newVm(id)
+        vm.onAmount("6")
+        assertThat(vm.save()).isEqualTo(CostSaveResult.Saved(null))
+    }
 }
