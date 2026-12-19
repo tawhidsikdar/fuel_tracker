@@ -1,11 +1,14 @@
 package app.fueltracker.ui.settings
 
+import android.util.Log
 import androidx.lifecycle.ViewModel
+import androidx.lifecycle.viewModelScope
 import androidx.lifecycle.ViewModelProvider.AndroidViewModelFactory.Companion.APPLICATION_KEY
 import androidx.lifecycle.viewmodel.initializer
 import androidx.lifecycle.viewmodel.viewModelFactory
 import app.fueltracker.FuelTrackerApp
 import app.fueltracker.core.io.FuelioCsv
+import app.fueltracker.core.io.FuelioParseResult
 import app.fueltracker.core.io.ImportMerge
 import app.fueltracker.core.io.ImportPlan
 import app.fueltracker.core.io.ImportedVehicle
@@ -18,7 +21,10 @@ import app.fueltracker.data.trackedVehicle
 import app.fueltracker.ui.common.Format
 import app.fueltracker.ui.common.Units
 import app.fueltracker.ui.forms.toOdometer
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineDispatcher
+import kotlinx.coroutines.Job
+import kotlinx.coroutines.launch
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
@@ -27,7 +33,6 @@ import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
 import kotlinx.coroutines.withContext
-import java.io.IOException
 import java.time.LocalDate
 import java.time.format.DateTimeFormatter
 import java.util.Locale
@@ -78,12 +83,20 @@ class ImportViewModel(
     private val prefs: Prefs,
     private val io: CoroutineDispatcher = Dispatchers.IO,
     private val work: CoroutineDispatcher = Dispatchers.Default,
+    /** The Fuelio parser; a seam for tests. */
+    private val parse: (String) -> FuelioParseResult = FuelioCsv::parse,
 ) : ViewModel() {
     private val _state = MutableStateFlow<ImportState>(ImportState.Idle)
     val state: StateFlow<ImportState> = _state
 
     private val lock = Mutex()
     private var distanceUnit = DistanceUnit.KM
+
+    /** [load] in [viewModelScope], so leaving or rotating the screen does not cancel it. */
+    fun startLoad(files: List<ImportFile>): Job = viewModelScope.launch { load(files) }
+
+    /** [confirm] in [viewModelScope], so leaving or rotating the screen does not cancel it. */
+    fun startImport(): Job = viewModelScope.launch { confirm() }
 
     /** Reads, parses and plans [files]. Ignored while an import is being saved or after it finished. */
     suspend fun load(files: List<ImportFile>) = lock.withLock {
@@ -94,21 +107,29 @@ class ImportViewModel(
         for (file in files) {
             val text = try {
                 withContext(io) { file.read() }
-            } catch (e: IOException) {
-                _state.value = ImportState.Error("Couldn't read ${file.name}")
-                return@withLock
-            } catch (e: SecurityException) {
+            } catch (e: CancellationException) {
+                throw e
+            } catch (e: Exception) {
+                Log.w(TAG, "Could not read ${file.name}", e)
                 _state.value = ImportState.Error("Couldn't read ${file.name}")
                 return@withLock
             }
-            val parsed = withContext(work) { FuelioCsv.parse(text) }
-            if (parsed.vehicles.isEmpty()) {
-                _state.value = ImportState.Error(
-                    if (files.size == 1) NOT_FUELIO else "${file.name} doesn't look like a Fuelio CSV export",
-                )
+            try {
+                val parsed = withContext(work) { parse(text) }
+                if (parsed.vehicles.isEmpty()) {
+                    _state.value = ImportState.Error(
+                        if (files.size == 1) NOT_FUELIO else "${file.name} doesn't look like a Fuelio CSV export",
+                    )
+                    return@withLock
+                }
+                for (v in parsed.vehicles) items += preview(file.name, v, parsed.warnings)
+            } catch (e: CancellationException) {
+                throw e
+            } catch (e: Exception) { // an unexpected parser or planning failure must not crash the app
+                Log.w(TAG, "Could not parse ${file.name}", e)
+                _state.value = ImportState.Error("Couldn't read ${file.name} as a Fuelio CSV export")
                 return@withLock
             }
-            for (v in parsed.vehicles) items += preview(file.name, v, parsed.warnings)
         }
         _state.value = ImportState.Preview(items)
     }
@@ -196,8 +217,11 @@ class ImportViewModel(
             if (activeVehicle(before, p.selectedVehicleId) == null) prefs.setSelectedVehicleId(first)
             if (trackedVehicle(before, p.trackedVehicleId, p.selectedVehicleId) == null) prefs.setTrackedVehicleId(first)
             _state.value = ImportState.Done(first)
+        } catch (e: CancellationException) {
+            _state.value = preview // not saved, or only partly: let the owner try again
+            throw e
         } catch (e: Exception) {
-            if (e is kotlinx.coroutines.CancellationException) throw e
+            Log.w(TAG, "Import failed", e)
             _state.value = ImportState.Error("Import failed: ${e.message ?: e.javaClass.simpleName}")
         }
     }
@@ -208,6 +232,7 @@ class ImportViewModel(
     }
 
     companion object {
+        private const val TAG = "ImportViewModel"
         const val NOT_FUELIO = "This doesn't look like a Fuelio CSV export"
         private val MONTH = DateTimeFormatter.ofPattern("MMM yyyy", Locale.US)
         private val DAY = DateTimeFormatter.ofPattern("d MMM yyyy", Locale.US)

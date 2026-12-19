@@ -31,7 +31,6 @@ import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
-import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
@@ -41,7 +40,10 @@ import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.unit.dp
-import kotlinx.coroutines.launch
+
+/** Fuelio's .csv files, including those a provider labels oddly (which the picker would otherwise grey out). */
+val IMPORT_MIME_TYPES: Array<String> =
+    arrayOf("text/*", "text/csv", "text/comma-separated-values", "application/csv", "application/octet-stream")
 
 private val Target = Modifier.defaultMinSize(minHeight = 48.dp)
 
@@ -49,13 +51,12 @@ private val Target = Modifier.defaultMinSize(minHeight = 48.dp)
 @Composable
 fun ImportScreen(vm: ImportViewModel, distanceLabel: String, onDone: (Long) -> Unit) {
     val context = LocalContext.current
-    val scope = rememberCoroutineScope()
     val state by vm.state.collectAsState()
     var finished by remember { mutableStateOf(false) }
     val pick = rememberLauncherForActivityResult(ActivityResultContracts.OpenMultipleDocuments()) { uris ->
         if (uris.isEmpty()) return@rememberLauncherForActivityResult
         val resolver = context.contentResolver
-        scope.launch { vm.load(uris.map { uri -> ImportFile(displayName(resolver, uri)) { readText(resolver, uri) } }) }
+        vm.startLoad(uris.map { uri -> ImportFile(displayName(resolver, uri)) { readText(resolver, uri) } })
     }
     LaunchedEffect(state) {
         val s = state
@@ -73,7 +74,7 @@ fun ImportScreen(vm: ImportViewModel, distanceLabel: String, onDone: (Long) -> U
                     "In Fuelio, export your data as CSV (one file per vehicle), then choose the files here. " +
                         "Nothing is saved until you confirm.",
                 )
-                Button(onClick = { pick.launch(arrayOf("text/*")) }, modifier = Target.fillMaxWidth()) {
+                Button(onClick = { pick.launch(IMPORT_MIME_TYPES) }, modifier = Target.fillMaxWidth()) {
                     Text("Choose Fuelio CSV files")
                 }
             }
@@ -83,7 +84,7 @@ fun ImportScreen(vm: ImportViewModel, distanceLabel: String, onDone: (Long) -> U
             }
             is ImportState.Error -> {
                 Text(s.message, color = MaterialTheme.colorScheme.error)
-                Button(onClick = { vm.reset(); pick.launch(arrayOf("text/*")) }, modifier = Target.fillMaxWidth()) {
+                Button(onClick = { vm.reset(); pick.launch(IMPORT_MIME_TYPES) }, modifier = Target.fillMaxWidth()) {
                     Text("Choose other files")
                 }
             }
@@ -93,12 +94,12 @@ fun ImportScreen(vm: ImportViewModel, distanceLabel: String, onDone: (Long) -> U
                         onStartOdometer = { vm.onStartOdometer(i, it) }, onOilChange = { vm.onSetOilChange(i, it) })
                 }
                 Button(
-                    onClick = { scope.launch { vm.confirm() } },
+                    onClick = { vm.startImport() },
                     enabled = !s.importing,
                     modifier = Target.fillMaxWidth(),
                 ) { Text(if (s.importing) "Importing…" else "Import") }
                 OutlinedButton(
-                    onClick = { pick.launch(arrayOf("text/*")) },
+                    onClick = { pick.launch(IMPORT_MIME_TYPES) },
                     enabled = !s.importing,
                     modifier = Target.fillMaxWidth(),
                 ) { Text("Choose other files") }

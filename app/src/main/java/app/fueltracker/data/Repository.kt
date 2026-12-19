@@ -127,7 +127,9 @@ class Repository(private val db: AppDatabase, private val prefs: Prefs) {
             val oil = db.reminders().getForVehicle(vehicleId).filter { it.kind == ReminderKind.OIL_CHANGE }.minByOrNull { it.id }
             val newer = oil?.lastDoneOdometerKm?.let { it > oilChange.km } == true ||
                 oil?.lastDoneDate?.let { it > oilChange.date } == true
-            if (oil != null && !newer) {
+            // Already recorded (e.g. importing the same file again): leave the sent-alert flags and snooze alone.
+            val same = oil?.lastDoneOdometerKm == oilChange.km && oil.lastDoneDate == oilChange.date
+            if (oil != null && !newer && !same) {
                 db.reminders().update(
                     oil.copy(
                         lastDoneOdometerKm = oilChange.km, lastDoneDate = oilChange.date,
@@ -170,6 +172,12 @@ class Repository(private val db: AppDatabase, private val prefs: Prefs) {
     )
 
     suspend fun restoreBackup(d: BackupData) {
+        restoreDatabase(d)
+        prefs.restore(d.settings)
+    }
+
+    /** Replaces every table with the backup's rows in one transaction; settings are left alone. */
+    suspend fun restoreDatabase(d: BackupData) {
         db.withTransaction {
             db.fillUps().clear(); db.costs().clear(); db.reminders().clear(); db.rides().clear()
             db.trackingPeriods().clear(); db.categories().clear(); db.vehicles().clear()
@@ -181,6 +189,5 @@ class Repository(private val db: AppDatabase, private val prefs: Prefs) {
             db.rides().insertAll(d.rides.map { it.toEntity() })
             db.trackingPeriods().insertAll(d.trackingPeriods.map { it.toEntity() })
         }
-        prefs.restore(d.settings)
     }
 }

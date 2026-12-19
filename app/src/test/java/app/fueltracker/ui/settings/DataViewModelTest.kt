@@ -12,7 +12,16 @@ import app.fueltracker.data.AppDatabase
 import app.fueltracker.data.Prefs
 import app.fueltracker.data.Repository
 import com.google.common.truth.Truth.assertThat
+import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.Job
+import kotlinx.coroutines.cancel
 import kotlinx.coroutines.flow.first
+import kotlinx.coroutines.launch
+import kotlinx.coroutines.test.UnconfinedTestDispatcher
+import kotlinx.coroutines.test.resetMain
+import kotlinx.coroutines.test.setMain
+import kotlinx.coroutines.withTimeout
 import kotlinx.coroutines.runBlocking
 import org.junit.After
 import org.junit.Before
@@ -25,6 +34,7 @@ import java.time.LocalDateTime
 import java.time.ZoneOffset
 import java.util.UUID
 
+@OptIn(kotlinx.coroutines.ExperimentalCoroutinesApi::class)
 @RunWith(RobolectricTestRunner::class)
 class DataViewModelTest {
     private lateinit var db: AppDatabase
@@ -41,13 +51,18 @@ class DataViewModelTest {
 
     @Before
     fun setUp() {
+        Dispatchers.setMain(UnconfinedTestDispatcher())
         val ctx = ApplicationProvider.getApplicationContext<Context>()
         db = AppDatabase.inMemory(ctx)
         prefs = Prefs(ctx, "prefs-${UUID.randomUUID()}")
         repo = Repository(db, prefs)
     }
 
-    @After fun tearDown() = db.close()
+    @After
+    fun tearDown() {
+        db.close()
+        Dispatchers.resetMain()
+    }
 
     private fun vm() = DataViewModel(repo, prefs, docs, clock) { restoredTracking += it }
 
@@ -72,8 +87,8 @@ class DataViewModelTest {
     fun exportsTheActiveVehiclesCsv(): Unit = runBlocking {
         bike()
         val vm = vm()
-        vm.exportFillUps(uri("f.csv"))
-        vm.exportCosts(uri("c.csv"))
+        vm.exportFillUps(uri("f.csv")).join()
+        vm.exportCosts(uri("c.csv")).join()
         assertThat(files["content://test/f.csv"]).startsWith("date,odometer_km,litres")
         assertThat(files["content://test/f.csv"]).contains("2026-01-05 08:00,1000,10,120,1200,true,false,,")
         assertThat(files["content://test/c.csv"]).isEqualTo("date,category,amount,odometer_km,note,repeat_every_months\n")
@@ -84,10 +99,10 @@ class DataViewModelTest {
     fun backupThenRestoreReplacesData(): Unit = runBlocking {
         val id = bike()
         val vm = vm()
-        vm.backup(uri("b.json"))
+        vm.backup(uri("b.json")).join()
         assertThat(vm.message.value).isEqualTo("Backup saved")
         repo.saveVehicle(Vehicle(0, "Extra", VehicleType.CAR, 40.0, 0.0))
-        vm.restore(uri("b.json"))
+        vm.restore(uri("b.json")).join()
         assertThat(vm.message.value).isEqualTo("Backup restored")
         assertThat(repo.vehicles().first().map { it.name }).containsExactly("Bike")
         assertThat(repo.fillUps(id).first()).hasSize(1)
@@ -101,7 +116,7 @@ class DataViewModelTest {
         repo.saveTrackingPeriod(TrackingPeriod(Instant.parse("2026-12-01T00:00:00Z"), null))
         val data = repo.exportBackup().copy(exportedAt = "2026-12-10T00:00:00Z")
         files["content://test/b.json"] = Backup.encode(data)
-        vm().restore(uri("b.json"))
+        vm().restore(uri("b.json")).join()
         assertThat(repo.trackingPeriods().first().single().end).isEqualTo(Instant.parse("2026-12-10T00:00:00Z"))
         assertThat(restoredTracking).containsExactly(true)
     }
@@ -111,7 +126,7 @@ class DataViewModelTest {
         bike()
         files["content://test/new.json"] = """{"version":99,"something":"else"}"""
         val vm = vm()
-        vm.restore(uri("new.json"))
+        vm.restore(uri("new.json")).join()
         assertThat(vm.message.value).isEqualTo("Backup is from a newer app version")
         assertThat(repo.vehicles().first()).hasSize(1)
         assertThat(restoredTracking).isEmpty()
@@ -122,10 +137,10 @@ class DataViewModelTest {
         bike()
         files["content://test/bad.json"] = "{not json"
         val vm = vm()
-        vm.restore(uri("bad.json"))
+        vm.restore(uri("bad.json")).join()
         assertThat(vm.message.value).isEqualTo("This file isn't a Fuel Tracker backup")
         files["content://test/wrong.json"] = """{"version":1}"""
-        vm.restore(uri("wrong.json"))
+        vm.restore(uri("wrong.json")).join()
         assertThat(vm.message.value).isEqualTo("This file isn't a Fuel Tracker backup")
         assertThat(repo.vehicles().first()).hasSize(1)
     }
@@ -133,7 +148,62 @@ class DataViewModelTest {
     @Test
     fun unreadableFileGivesError(): Unit = runBlocking {
         val vm = vm()
-        vm.restore(uri("missing.json"))
+        vm.restore(uri("missing.json")).join()
         assertThat(vm.message.value).isEqualTo("Couldn't read the file")
+    }
+
+    @Test
+    fun badDateInBackupGivesFriendlyError(): Unit = runBlocking {
+        val id = bike()
+        val good = Backup.encode(repo.exportBackup())
+        files["content://test/date.json"] = good.replace("2026-01-05T08:00", "not-a-date")
+        assertThat(files["content://test/date.json"]).contains("not-a-date")
+        val vm = vm()
+        vm.restore(uri("date.json")).join()
+        assertThat(vm.message.value).isEqualTo("This file isn't a Fuel Tracker backup")
+        assertThat(repo.fillUps(id).first()).hasSize(1)
+    }
+
+    @Test
+    fun providerRejectingTheWriteGivesFriendlyError(): Unit = runBlocking {
+        bike()
+        val failing = object : DocumentStore {
+            override suspend fun write(uri: Uri, text: String) = throw IllegalArgumentException("Invalid mode: wt")
+            override suspend fun read(uri: Uri): String = throw UnsupportedOperationException()
+        }
+        val vm = DataViewModel(repo, prefs, failing, clock) { restoredTracking += it }
+        vm.backup(uri("b.json")).join()
+        assertThat(vm.message.value).isEqualTo("Couldn't save the file")
+        vm.restore(uri("b.json")).join()
+        assertThat(vm.message.value).isEqualTo("Couldn't read the file")
+    }
+
+    @Test
+    fun restoreIsNotTiedToTheCallersScope(): Unit = runBlocking {
+        bike()
+        val vm = vm()
+        vm.backup(uri("b.json")).join()
+        repo.saveVehicle(Vehicle(0, "Extra", VehicleType.CAR, 40.0, 0.0))
+        val caller = CoroutineScope(Job() + Dispatchers.Unconfined) // starts at once, then is cancelled
+        caller.launch { vm.restore(uri("b.json")) }
+        caller.cancel()
+        val final = withTimeout(10_000) { vm.message.first { it != null && it != "Backup saved" } }
+        assertThat(final).isEqualTo("Backup restored")
+        assertThat(repo.vehicles().first().map { it.name }).containsExactly("Bike")
+        assertThat(restoredTracking).containsExactly(false)
+    }
+
+    @Test
+    fun settingsFailureAfterDataRestoredIsReportedAccurately(): Unit = runBlocking {
+        bike()
+        val vm = DataViewModel(repo, prefs, docs, clock, restoreSettings = { throw java.io.IOException("disk full") }) {
+            restoredTracking += it
+        }
+        vm.backup(uri("b.json")).join()
+        repo.saveVehicle(Vehicle(0, "Extra", VehicleType.CAR, 40.0, 0.0))
+        vm.restore(uri("b.json")).join()
+        assertThat(vm.message.value).isEqualTo("Data restored, but settings could not be restored")
+        assertThat(repo.vehicles().first().map { it.name }).containsExactly("Bike")
+        assertThat(restoredTracking).hasSize(1) // tracking still brought in line
     }
 }

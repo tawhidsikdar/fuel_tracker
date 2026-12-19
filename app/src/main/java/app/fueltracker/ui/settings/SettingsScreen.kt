@@ -191,26 +191,25 @@ private fun RefuelAlertSection(vm: SettingsViewModel, p: PrefsData) {
 
 @Composable
 private fun DataSection(vm: DataViewModel, onOpenImport: () -> Unit) {
-    val scope = rememberCoroutineScope()
     val message by vm.message.collectAsState()
     val busy by vm.busy.collectAsState()
     var confirmRestore by remember { mutableStateOf(false) }
 
     val saveCosts = rememberLauncherForActivityResult(ActivityResultContracts.CreateDocument("text/csv")) { uri ->
-        if (uri != null) scope.launch { vm.exportCosts(uri) }
+        if (uri != null) vm.exportCosts(uri)
     }
     // Fill-ups first, then the costs file is offered straight after.
     val saveFillUps = rememberLauncherForActivityResult(ActivityResultContracts.CreateDocument("text/csv")) { uri ->
-        if (uri != null) scope.launch {
-            vm.exportFillUps(uri)
+        if (uri != null) {
+            vm.exportFillUps(uri) // runs in the view model; the costs file is offered straight away
             saveCosts.launch(vm.costsFileName())
         }
     }
     val saveBackup = rememberLauncherForActivityResult(ActivityResultContracts.CreateDocument("application/json")) { uri ->
-        if (uri != null) scope.launch { vm.backup(uri) }
+        if (uri != null) vm.backup(uri)
     }
     val openBackup = rememberLauncherForActivityResult(ActivityResultContracts.OpenDocument()) { uri ->
-        if (uri != null) scope.launch { vm.restore(uri) }
+        if (uri != null) vm.restore(uri)
     }
 
     SectionTitle("Data")

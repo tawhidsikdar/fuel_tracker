@@ -17,7 +17,9 @@ import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.ExperimentalCoroutinesApi
 import kotlinx.coroutines.async
 import kotlinx.coroutines.awaitAll
+import kotlinx.coroutines.cancel
 import kotlinx.coroutines.flow.first
+import kotlinx.coroutines.launch
 import kotlinx.coroutines.runBlocking
 import kotlinx.coroutines.test.UnconfinedTestDispatcher
 import kotlinx.coroutines.test.resetMain
@@ -335,5 +337,58 @@ class ImportViewModelTest {
         val home = HomeViewModel(repo, prefs, clock) { false }
         val ui = withTimeout(10_000) { home.ui.first { it.mileage != null } }
         assertThat(ui.mileage!!).isWithin(0.05).of(41.44)
+        // Spec §8: with a starting odometer of 0 the catch-up costs count, giving 5.51 per km.
+        assertThat(ui.costPerKm!!).isWithin(0.005).of(5.51)
+    }
+
+    @Test
+    fun loadIsNotTiedToTheCallersScope(): Unit = runBlocking {
+        val vm = newVm()
+        val gate = java.util.concurrent.CountDownLatch(1)
+        val caller = kotlinx.coroutines.CoroutineScope(kotlinx.coroutines.Job() + Dispatchers.Unconfined)
+        caller.launch { vm.startLoad(listOf(ImportFile("slow.csv") { gate.await(); sample })) }
+        withTimeout(5_000) { vm.state.first { it == ImportState.Parsing } }
+        caller.cancel() // e.g. the screen rotated away
+        gate.countDown()
+        val p = withTimeout(10_000) { vm.state.first { it is ImportState.Preview } } as ImportState.Preview
+        assertThat(p.items.single().vehicleName).isEqualTo("Sample bike")
+    }
+
+    @Test
+    fun importIsNotTiedToTheCallersScope(): Unit = runBlocking {
+        val (vm, _) = preview(sample)
+        val caller = kotlinx.coroutines.CoroutineScope(kotlinx.coroutines.Job() + Dispatchers.Unconfined)
+        caller.launch { vm.startImport() }
+        caller.cancel()
+        val done = withTimeout(10_000) { vm.state.first { it is ImportState.Done } } as ImportState.Done
+        assertThat(repo.fillUps(done.vehicleId).first()).hasSize(6)
+    }
+
+    @Test
+    fun parserExceptionGivesError(): Unit = runBlocking {
+        val vm = ImportViewModel(repo, prefs, parse = { throw IllegalStateException("boom") })
+        vm.load(listOf(file(sample)))
+        assertThat(vm.state.value).isEqualTo(ImportState.Error("Couldn't read sample.csv as a Fuelio CSV export"))
+    }
+
+    @Test
+    fun reimportWithSameOilChangeKeepsSentFlags(): Unit = runBlocking {
+        val (first, _) = preview(sample)
+        first.confirm()
+        val vid = (first.state.value as ImportState.Done).vehicleId
+        val oil = repo.reminders(vid).first().single { it.kind == ReminderKind.OIL_CHANGE }
+        repo.saveReminder(oil.copy(intervalKm = 1000.0, notifiedSoon = true, snoozedUntil = LocalDate.of(2026, 12, 25)))
+        val (again, p) = preview(sample)
+        assertThat(p.items.single().setOilChange).isTrue()
+        again.confirm()
+        val after = repo.reminders(vid).first().single { it.kind == ReminderKind.OIL_CHANGE }
+        assertThat(after.notifiedSoon).isTrue()
+        assertThat(after.snoozedUntil).isEqualTo(LocalDate.of(2026, 12, 25))
+    }
+
+    @Test
+    fun pickerAcceptsMislabelledCsv() {
+        assertThat(IMPORT_MIME_TYPES.toList())
+            .containsAtLeast("text/*", "text/csv", "text/comma-separated-values", "application/octet-stream")
     }
 }

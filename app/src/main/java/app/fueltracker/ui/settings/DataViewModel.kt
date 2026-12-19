@@ -2,7 +2,9 @@ package app.fueltracker.ui.settings
 
 import android.content.ContentResolver
 import android.net.Uri
+import android.util.Log
 import androidx.lifecycle.ViewModel
+import androidx.lifecycle.viewModelScope
 import androidx.lifecycle.ViewModelProvider.AndroidViewModelFactory.Companion.APPLICATION_KEY
 import androidx.lifecycle.viewmodel.initializer
 import androidx.lifecycle.viewmodel.viewModelFactory
@@ -14,15 +16,16 @@ import app.fueltracker.data.Prefs
 import app.fueltracker.data.Repository
 import app.fueltracker.data.activeVehicle
 import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.Job
+import kotlinx.coroutines.NonCancellable
+import kotlinx.coroutines.launch
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.sync.Mutex
-import kotlinx.coroutines.sync.withLock
 import kotlinx.coroutines.withContext
 import java.io.FileNotFoundException
-import java.io.IOException
 import java.time.Clock
 import java.time.Instant
 import java.time.LocalDate
@@ -53,6 +56,8 @@ class DataViewModel(
     private val prefs: Prefs,
     private val docs: DocumentStore,
     private val clock: Clock,
+    /** Replaces the settings with the backup's; a seam for tests. */
+    private val restoreSettings: suspend (Map<String, String>) -> Unit = prefs::restore,
     /** Brings ride tracking in line with the restored settings; given whether tracking is on in them. */
     private val afterRestore: suspend (trackingEnabled: Boolean) -> Unit,
 ) : ViewModel() {
@@ -71,19 +76,21 @@ class DataViewModel(
 
     fun clearMessage() { _message.value = null }
 
-    /** Runs one operation at a time; a second tap while one runs is ignored. */
-    private suspend fun perform(block: suspend () -> String) {
-        if (!lock.tryLock()) return
+    /**
+     * Runs operations one after another in [viewModelScope], so leaving or rotating the screen does not cancel them
+     * (the buttons are disabled while [busy]). Any failure becomes a message; nothing escapes to crash the app.
+     */
+    private fun perform(failure: String, block: suspend () -> String): Job = viewModelScope.launch {
+        lock.lock()
         _busy.value = true
         try {
             _message.value = try {
                 block()
             } catch (e: CancellationException) {
                 throw e
-            } catch (e: IOException) {
-                "Couldn't save the file"
-            } catch (e: SecurityException) {
-                "Couldn't save the file"
+            } catch (e: Exception) {
+                Log.w(TAG, failure, e)
+                failure
             }
         } finally {
             _busy.value = false
@@ -95,52 +102,68 @@ class DataViewModel(
     private suspend fun exportVehicleId(): Long? =
         activeVehicle(repo.vehicles().first(), prefs.data.first().selectedVehicleId)?.id
 
-    suspend fun exportFillUps(uri: Uri) = perform {
+    fun exportFillUps(uri: Uri): Job = perform(SAVE_FAILED) {
         val id = exportVehicleId() ?: return@perform "No vehicle to export"
         val list = repo.fillUps(id).first().sortedWith(compareBy({ it.time }, { it.odometerKm }))
         docs.write(uri, CsvExport.fillUps(list))
         "Fill-ups exported"
     }
 
-    suspend fun exportCosts(uri: Uri) = perform {
+    fun exportCosts(uri: Uri): Job = perform(SAVE_FAILED) {
         val id = exportVehicleId() ?: return@perform "No vehicle to export"
         val list = repo.costs(id).first().sortedWith(compareBy({ it.date }, { it.id }))
         docs.write(uri, CsvExport.costs(list, repo.categories().first()))
         "Costs exported"
     }
 
-    suspend fun backup(uri: Uri) = perform {
+    fun backup(uri: Uri): Job = perform(SAVE_FAILED) {
         docs.write(uri, Backup.encode(repo.exportBackup()))
         "Backup saved"
     }
 
-    /** Replaces all data with the backup in [uri]. Nothing changes when the file can't be used. */
-    suspend fun restore(uri: Uri) = perform {
+    /**
+     * Replaces all data with the backup in [uri]. Nothing changes when the file can't be read or decoded. Once the
+     * database is replaced, settings, tracking periods and tracking registration are always brought in line too,
+     * even if the view model is cleared meanwhile.
+     */
+    fun restore(uri: Uri): Job = perform("Restore failed") {
         val text = try {
             docs.read(uri)
-        } catch (e: IOException) {
-            return@perform "Couldn't read the file"
-        } catch (e: SecurityException) {
-            return@perform "Couldn't read the file"
-        }
-        val data: BackupData = try {
-            Backup.decode(text)
-        } catch (e: IllegalArgumentException) { // SerializationException is one too
-            return@perform if (e.message == NEWER) NEWER else NOT_A_BACKUP
-        } catch (e: IllegalStateException) {
-            return@perform NOT_A_BACKUP
-        }
-        try {
-            repo.restoreBackup(data)
         } catch (e: CancellationException) {
             throw e
         } catch (e: Exception) {
-            return@perform "Restore failed: ${e.message ?: e.javaClass.simpleName}"
+            return@perform READ_FAILED
         }
-        // No rides were tracked between the backup and now: end any open period at the backup's time.
-        repo.closeOpenTrackingPeriod(backupTime(data) ?: clock.instant())
-        afterRestore(prefs.data.first().trackingEnabled)
-        "Backup restored"
+        val data: BackupData = try {
+            Backup.decode(text)
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: Exception) { // bad JSON, missing fields, unreadable dates, a newer version…
+            return@perform if (e is IllegalArgumentException && e.message == NEWER) NEWER else NOT_A_BACKUP
+        }
+        withContext(NonCancellable) {
+            try {
+                repo.restoreDatabase(data)
+            } catch (e: Exception) {
+                Log.w(TAG, "Restore failed", e)
+                return@withContext "Restore failed; your data was not changed"
+            }
+            val settingsRestored = try {
+                restoreSettings(data.settings)
+                true
+            } catch (e: Exception) {
+                Log.w(TAG, "Settings restore failed", e)
+                false
+            }
+            try {
+                // No rides were tracked between the backup and now: end any open period at the backup's time.
+                repo.closeOpenTrackingPeriod(backupTime(data) ?: clock.instant())
+                afterRestore(prefs.data.first().trackingEnabled)
+            } catch (e: Exception) {
+                Log.w(TAG, "Tracking update after restore failed", e)
+            }
+            if (settingsRestored) "Backup restored" else "Data restored, but settings could not be restored"
+        }
     }
 
     private fun backupTime(d: BackupData): Instant? =
@@ -149,12 +172,15 @@ class DataViewModel(
     companion object {
         const val NEWER = "Backup is from a newer app version"
         const val NOT_A_BACKUP = "This file isn't a Fuel Tracker backup"
+        private const val SAVE_FAILED = "Couldn't save the file"
+        private const val READ_FAILED = "Couldn't read the file"
+        private const val TAG = "DataViewModel"
 
         val Factory = viewModelFactory {
             initializer {
                 val app = this[APPLICATION_KEY] as FuelTrackerApp
                 val c = app.container
-                DataViewModel(c.repository, c.prefs, ContentResolverDocuments(app.contentResolver), c.clock) { enabled ->
+                DataViewModel(c.repository, c.prefs, ContentResolverDocuments(app.contentResolver), c.clock) { enabled: Boolean ->
                     // A fresh registration: the restored settings may switch tracking on, and the entered activity
                     // types from before are stale. Switched off, the registration and any ride are stopped.
                     if (enabled) c.tracking.reconcile(freshRegistration = true) else c.tracking.setEnabled(false)
