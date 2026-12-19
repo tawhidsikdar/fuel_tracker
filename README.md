@@ -17,6 +17,10 @@ scripts/install-android-sdk.sh        # one-off: installs the SDK, writes local.
 
 The debug APK is written to `app/build/outputs/apk/debug/app-debug.apk`.
 
+Back up in Settings › Data before moving from the debug APK to a release build: back up,
+uninstall, install release, restore. (The two builds are signed with different keys, so the
+release cannot install over the debug app.)
+
 Design and plan live in `docs/superpowers/`.
 
 ## Releases
