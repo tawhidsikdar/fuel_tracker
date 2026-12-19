@@ -136,7 +136,7 @@ class ImportMergeTest {
     @Test fun lastOilChangePicksLatestThenHigherOdometer() {
         val i = imported(
             costs = listOf(
-                cost(1, 1, 10.0, "Engine OIL change", 500.0),
+                cost(1, 1, 10.0, "Full OIL CHANGE kit", 500.0),
                 cost(10, 1, 11.0, "oil change", 900.0),
                 cost(10, 1, 12.0, "Oil Change + filter", 950.0),
                 cost(15, 1, 13.0, "Oil change", null),

@@ -132,10 +132,12 @@ class FuelioCsvTest {
     @Test fun ownerCosts() {
         val costs = FuelioCsv.parse(ownerText()).vehicles.single().costs
         assertThat(costs.count { it.odometerKm == null }).isEqualTo(7)
-        val oil = costs.single { it.title == "Engine Oil change" && it.date == LocalDate.of(2026, 10, 17) }
-        assertThat(oil.odometerKm).isEqualTo(16700.0)
+        // Looked up by date and numbers only: the owner's free text stays out of tracked files.
+        val oil = costs.single { it.date == LocalDate.of(2026, 10, 17) && it.odometerKm == 16700.0 }
+        assertThat(oil.title.orEmpty().lowercase()).contains("oil change")
         assertThat(oil.amount).isEqualTo(1200.0)
-        assertThat(costs.filter { it.title == "approx fuel cost before 2500km" }.single().odometerKm).isNull()
+        // Odometer 0 in Fuelio means "not recorded".
+        assertThat(costs.single { it.date == LocalDate.of(2024, 12, 5) && it.amount == 7000.0 }.odometerKm).isNull()
         assertThat(costs.all { it.repeatEveryMonths == null }).isTrue()
     }
 
