@@ -32,6 +32,8 @@ import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.unit.dp
 import app.fueltracker.core.model.VehicleType
+import app.fueltracker.ui.forms.DateField
+import java.time.LocalDate
 import app.fueltracker.ui.common.TrackingPermissions
 import app.fueltracker.ui.common.rememberTrackingPermissionRequest
 
@@ -91,9 +93,15 @@ fun OnboardingScreen(vm: OnboardingViewModel, onImport: () -> Unit) {
                 Text("Oil change", style = MaterialTheme.typography.titleMedium)
                 NumberField("Every (km), optional", s.oilKm) { v -> vm.update { it.copy(oilKm = v) } }
                 NumberField("Every (months), optional", s.oilMonths) { v -> vm.update { it.copy(oilMonths = v) } }
+                LastDoneFields(s.oilLastKm, s.oilLastDate, { v -> vm.update { it.copy(oilLastKm = v) } }) { d ->
+                    vm.update { it.copy(oilLastDate = d) }
+                }
                 Text("Service", style = MaterialTheme.typography.titleMedium)
                 NumberField("Every (km)", s.serviceKm) { v -> vm.update { it.copy(serviceKm = v) } }
                 NumberField("Every (months)", s.serviceMonths) { v -> vm.update { it.copy(serviceMonths = v) } }
+                LastDoneFields(s.serviceLastKm, s.serviceLastDate, { v -> vm.update { it.copy(serviceLastKm = v) } }) { d ->
+                    vm.update { it.copy(serviceLastDate = d) }
+                }
                 Button(
                     onClick = { scope.launchUi { vm.saveIntervals(); vm.go(OnboardingStep.TRACKING) } },
                     modifier = TouchTarget,
@@ -102,6 +110,16 @@ fun OnboardingScreen(vm: OnboardingViewModel, onImport: () -> Unit) {
 
             OnboardingStep.TRACKING -> TrackingStep(vm)
         }
+    }
+}
+
+/** "Last done" odometer and date; the date picker shows once the step has prefilled a date. */
+@Composable
+private fun LastDoneFields(km: String, date: LocalDate?, onKm: (String) -> Unit, onDate: (LocalDate) -> Unit) {
+    NumberField("Last done at (km)", km, onKm)
+    if (date != null) {
+        Text("Last done on", style = MaterialTheme.typography.labelLarge)
+        DateField(date, enabled = true, onChange = onDate)
     }
 }
 

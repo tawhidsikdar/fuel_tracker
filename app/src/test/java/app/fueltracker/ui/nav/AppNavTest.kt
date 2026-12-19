@@ -8,6 +8,10 @@ import androidx.compose.ui.test.onNodeWithContentDescription
 import androidx.compose.ui.test.onNodeWithTag
 import androidx.compose.ui.test.performClick
 import androidx.compose.ui.test.performScrollTo
+import androidx.compose.ui.test.performTextInput
+import androidx.compose.ui.test.hasSetTextAction
+import androidx.compose.ui.test.hasText
+import androidx.compose.ui.test.assertCountEquals
 import androidx.compose.ui.test.onNodeWithText
 import androidx.test.core.app.ApplicationProvider
 import app.fueltracker.FuelTrackerApp
@@ -66,6 +70,22 @@ class AppNavTest {
         ).forEach { rule.onNodeWithText(it).performScrollTo().assertIsDisplayed() }
         rule.onNodeWithText("Vehicles").performScrollTo().performClick()
         rule.waitUntil(5_000) { rule.onAllNodesWithTag("screen-Vehicles").fetchSemanticsNodes().isNotEmpty() }
+    }
+
+    @Test
+    fun startingFreshOffersLastDoneOdometerAndDateForOilAndService() {
+        val app = ApplicationProvider.getApplicationContext<FuelTrackerApp>()
+        rule.waitUntil(5_000) { rule.onAllNodesWithTextCount("Start fresh") > 0 }
+        rule.onNodeWithText("Start fresh").performClick()
+        rule.onNode(hasSetTextAction() and hasText("Name")).performTextInput("Honda")
+        rule.onNode(hasSetTextAction() and hasText("Tank size (litres)")).performTextInput("12")
+        rule.onNode(hasSetTextAction() and hasText("Current odometer (km)")).performTextInput("18645")
+        rule.onNodeWithText("Next").performScrollTo().performClick()
+        rule.waitUntil(5_000) { rule.onAllNodesWithTextCount("Reminders") > 0 }
+        rule.waitUntil(5_000) { rule.onAllNodesWithText("18645").fetchSemanticsNodes().size == 2 }
+        val today = java.time.LocalDate.now(app.container.clock)
+        rule.onAllNodesWithText("Date: $today").assertCountEquals(2)
+        rule.onAllNodesWithText("Last done at (km)").assertCountEquals(2)
     }
 }
 
