@@ -22,3 +22,6 @@ local.properties
 captures/
 .externalNativeBuild/
 .cxx/
+
+# Release signing material
+app/build/release.keystore

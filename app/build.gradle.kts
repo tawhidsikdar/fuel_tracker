@@ -1,3 +1,5 @@
+import java.util.Base64
+
 plugins {
     alias(libs.plugins.android.application)
     alias(libs.plugins.kotlin.android)
@@ -17,9 +19,36 @@ android {
         versionName = "0.1.0"
     }
 
+    // Release signing comes from env vars (CI secrets). Without them the release build
+    // still configures but is left unsigned; it never falls back to the debug key.
+    val keystoreBase64 = System.getenv("KEYSTORE_BASE64")?.takeIf { it.isNotBlank() }
+    val keystorePassword = System.getenv("KEYSTORE_PASSWORD")?.takeIf { it.isNotBlank() }
+    val keyAliasEnv = System.getenv("KEY_ALIAS")?.takeIf { it.isNotBlank() }
+    val keyPasswordEnv = System.getenv("KEY_PASSWORD")?.takeIf { it.isNotBlank() }
+    val hasReleaseSigning = listOf(keystoreBase64, keystorePassword, keyAliasEnv, keyPasswordEnv).all { it != null }
+
+    if (hasReleaseSigning) {
+        val keystoreFile = layout.buildDirectory.file("release.keystore").get().asFile
+        keystoreFile.parentFile.mkdirs()
+        keystoreFile.writeBytes(
+            Base64.getMimeDecoder().decode(keystoreBase64!!.trim()),
+        )
+        signingConfigs {
+            create("release") {
+                storeFile = keystoreFile
+                storePassword = keystorePassword
+                keyAlias = keyAliasEnv
+                keyPassword = keyPasswordEnv
+            }
+        }
+    }
+
     buildTypes {
         release {
-            isMinifyEnabled = false
+            isMinifyEnabled = true
+            isShrinkResources = true
+            proguardFiles(getDefaultProguardFile("proguard-android-optimize.txt"), "proguard-rules.pro")
+            if (hasReleaseSigning) signingConfig = signingConfigs.getByName("release")
         }
     }
 
