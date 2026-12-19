@@ -61,6 +61,12 @@ data class Cost(
     val note: String?,
     val repeatEveryMonths: Int?,
     val repeatOriginId: Long?,
+    /**
+     * On a repeating origin: the last occurrence date already generated (or deliberately skipped). Only slots
+     * after it are generated, so deleted or moved copies never come back. Null on copies, on non-repeating
+     * costs, and on origins from before this field existed (see [app.fueltracker.core.calc.Repeats.generatedThrough]).
+     */
+    @Serializable(with = LocalDateSerializer::class) val repeatGeneratedThrough: LocalDate? = null,
 )
 
 @Serializable

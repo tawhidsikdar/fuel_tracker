@@ -30,7 +30,8 @@ class BackupTest {
             FillUp(2, 1, LocalDateTime.of(2026, 1, 3, 3, 4, 5), 200.0, 5.0, 1.5, 7.5, false, true, null, null),
         ),
         costs = listOf(
-            Cost(1, 1, LocalDate.of(2026, 2, 3), 1, if (full) "Oil change" else null, 50.0, if (full) 150.0 else null, if (full) "x" else null, if (full) 6 else null, if (full) 9L else null),
+            Cost(1, 1, LocalDate.of(2026, 2, 3), 1, if (full) "Oil change" else null, 50.0, if (full) 150.0 else null, if (full) "x" else null, if (full) 6 else null, if (full) 9L else null,
+                if (full) LocalDate.of(2026, 8, 3) else null),
         ),
         categories = listOf(
             CostCategory(1, "Service", hidden = full, reminderKind = if (full) ReminderKind.OIL_CHANGE else null),
@@ -86,5 +87,18 @@ class BackupTest {
     @Test fun unknownKeysAreIgnored() {
         val json = Backup.encode(data(false)).replaceFirst("{", "{\"future\":123,")
         assertThat(Backup.decode(json)).isEqualTo(data(false))
+    }
+
+    @Test fun backupWithoutRepeatMarkerStillDecodes() {
+        val json = Backup.encode(data(false))
+        assertThat(json).contains("\"repeatGeneratedThrough\"")
+        val old = json.replace(",\"repeatGeneratedThrough\":null", "")
+        assertThat(old).doesNotContain("repeatGeneratedThrough")
+        assertThat(Backup.decode(old).costs.single().repeatGeneratedThrough).isNull()
+    }
+
+    @Test fun repeatMarkerRoundTrips() {
+        assertThat(Backup.decode(Backup.encode(data(true))).costs.single().repeatGeneratedThrough)
+            .isEqualTo(LocalDate.of(2026, 8, 3))
     }
 }
